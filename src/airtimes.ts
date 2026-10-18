@@ -69,6 +69,19 @@ export function resolveAir(
   return { air_date: nextDay(plexDate), air_stamp: null, air_source: 'estimated' };
 }
 
+/**
+ * What to store for an episode already on file. A lookup that failed resolves
+ * to Plex's own date, which is a fallback rather than news, so it must not
+ * replace a date that a TVMaze instant or a deliberate estimate already
+ * settled. Otherwise one dropped request moves an American evening broadcast
+ * back onto the American date, and "tomorrow" turns into "today" until the
+ * next refresh that gets through.
+ */
+export function keepSettledAir(stored: ResolvedAir | undefined, fresh: ResolvedAir): ResolvedAir {
+  if (fresh.air_source !== 'plex' || !stored?.air_date || stored.air_source === 'plex') return fresh;
+  return stored;
+}
+
 /* ------------------------------------------------------------- TVMaze */
 
 const TVMAZE = 'https://api.tvmaze.com';
@@ -125,11 +138,31 @@ export interface ShowAirTimes {
 
 const NONE: ShowAirTimes = { lookup: 'unknown', tvmazeId: null, stamps: new Map() };
 
+/** Tries after TVMaze says too many requests, before the lookup counts as failed. */
+const RATE_LIMIT_TRIES = 4;
+
+/**
+ * How long to wait after a 429. TVMaze allows about 20 requests in 10 seconds
+ * and may say how long to back off in Retry-After. Without one the wait grows.
+ */
+export function retryDelayMs(retryAfter: string | null, attempt: number): number {
+  const seconds = Number(retryAfter);
+  if (retryAfter && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds, 30) * 1000;
+  return 2_000 * attempt;
+}
+
 async function getJson(url: string): Promise<unknown | 'absent'> {
-  const res = await fetch(url, {
-    headers: { Accept: 'application/json', 'User-Agent': 'PlexMediaTracker ( local personal use )' },
-    signal: AbortSignal.timeout(20_000),
-  });
+  let res: Response;
+  for (let attempt = 1; ; attempt += 1) {
+    res = await fetch(url, {
+      headers: { Accept: 'application/json', 'User-Agent': 'PlexMediaTracker ( local personal use )' },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.status !== 429 || attempt >= RATE_LIMIT_TRIES) break;
+    await res.body?.cancel();
+    const wait = retryDelayMs(res.headers.get('Retry-After'), attempt);
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
   // TVMaze answers a lookup it cannot satisfy with a 404, which is an answer,
   // not a failure. Anything else is a failure and must not be read as absence.
   if (res.status === 404) return 'absent';

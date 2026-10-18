@@ -15,11 +15,13 @@ import { today, daysAgo, nowIso } from './dates.ts';
 import { plexGet } from './plex.ts';
 import {
   resolveAir,
+  keepSettledAir,
   showAirTimes,
   epKey,
   parseGuids,
   type ShowAirTimes,
   type AirSource,
+  type ResolvedAir,
 } from './airtimes.ts';
 
 /* ------------------------------------------------------------- migrations */
@@ -98,10 +100,12 @@ function upsert(row: {
   air_source: AirSource;
   thumb: string | null;
 }): boolean {
-  const existing = db.prepare('SELECT rating_key FROM episodes WHERE rating_key = ?').get(
-    row.rating_key,
-  );
+  const existing = db
+    .prepare('SELECT air_date, air_stamp, air_source FROM episodes WHERE rating_key = ?')
+    .get(row.rating_key) as ResolvedAir | undefined;
   if (existing) {
+    // A failed TVMaze lookup must not undo a date it already settled.
+    const air = keepSettledAir(existing, row);
     db.prepare(
       `UPDATE episodes SET show_title = ?, season = ?, episode = ?, title = ?, air_date = ?,
               air_stamp = ?, air_source = ?, thumb = ?
@@ -111,9 +115,9 @@ function upsert(row: {
       row.season,
       row.episode,
       row.title,
-      row.air_date,
-      row.air_stamp,
-      row.air_source,
+      air.air_date,
+      air.air_stamp,
+      air.air_source,
       row.thumb,
       row.rating_key,
     );

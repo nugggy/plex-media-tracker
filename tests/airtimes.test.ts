@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveAir, nextDay, epKey, airstampIndex, tvmazeLookupUrl } from '../src/airtimes.ts';
+import {
+  resolveAir,
+  keepSettledAir,
+  retryDelayMs,
+  nextDay,
+  epKey,
+  airstampIndex,
+  tvmazeLookupUrl,
+} from '../src/airtimes.ts';
 
 /*
  * The two shows that exposed the bug. Plex calls both of them the 22nd, being
@@ -73,6 +81,45 @@ test('an episode with no date at all stays undated', () => {
     assert.equal(air.air_date, null);
     assert.equal(air.air_stamp, null);
   }
+});
+
+/*
+ * Marshals S2E3 on 18/10/2026: CBS at 20:30 Eastern on the 18th is 11:30 in
+ * Sydney on the 19th. A refresh whose TVMaze request failed put it back on the
+ * 18th, so the page said "today" a day early.
+ */
+test('a failed lookup does not undo a date TVMaze already settled', () => {
+  const stored = resolveAir('2026-10-18', '2026-10-19T00:30:00+00:00', 'matched');
+  const failed = resolveAir('2026-10-18', undefined, 'unknown');
+  assert.deepEqual(keepSettledAir(stored, failed), stored);
+  assert.equal(keepSettledAir(stored, failed).air_date, '2026-10-19');
+});
+
+test('a failed lookup does not undo an estimate either', () => {
+  const stored = resolveAir('2026-10-18', undefined, 'absent');
+  const failed = resolveAir('2026-10-18', undefined, 'unknown');
+  assert.equal(keepSettledAir(stored, failed).air_date, '2026-10-19');
+});
+
+test('a lookup that got through always replaces what is stored', () => {
+  const stored = resolveAir('2026-10-18', '2026-10-19T00:30:00+00:00', 'matched');
+  const moved = resolveAir('2026-10-25', '2026-10-26T00:30:00+00:00', 'matched');
+  assert.deepEqual(keepSettledAir(stored, moved), moved);
+});
+
+test('a Plex date with nothing better on file is still taken', () => {
+  const failed = resolveAir('2026-10-18', undefined, 'unknown');
+  assert.deepEqual(keepSettledAir(undefined, failed), failed);
+  const oldPlex = resolveAir('2026-10-11', undefined, 'unknown');
+  assert.deepEqual(keepSettledAir(oldPlex, failed), failed);
+});
+
+test('a rate limit waits as long as TVMaze asks, within reason', () => {
+  assert.equal(retryDelayMs('5', 1), 5_000);
+  assert.equal(retryDelayMs('600', 1), 30_000);
+  assert.equal(retryDelayMs(null, 1), 2_000);
+  assert.equal(retryDelayMs(null, 3), 6_000);
+  assert.equal(retryDelayMs('soon', 2), 4_000);
 });
 
 test('the next day crosses months, years and leap days', () => {
