@@ -8,7 +8,7 @@ import { join } from 'node:path';
 // the MusicBrainz client spaces its requests over a second apart.
 process.env.PLEX_TRACKER_DATA_DIR = mkdtempSync(join(tmpdir(), 'pmt-scanner-'));
 const store = await import('../src/db.ts');
-const { identifyArtist, checkArtistReleases, isWanted, wantedTypes } = await import('../src/scanner.ts');
+const { identifyArtist, checkArtistReleases, isWanted, wantedTypes, releaseCheckOutcome } = await import('../src/scanner.ts');
 type ArtistRow = import('../src/db.ts').ArtistRow;
 type MbReleaseGroup = import('../src/musicbrainz.ts').MbReleaseGroup;
 
@@ -209,4 +209,26 @@ test('a data fix runs once only, and a failing one leaves no trace', () => {
 
 test('singles are gone from the settings', () => {
   assert.equal('include_single' in store.getSettings(), false);
+});
+
+/* ------------------------------------------------------ when checks fail */
+
+test('a check where every artist failed is a failure, with the reason', () => {
+  const out = releaseCheckOutcome(3, Array(3).fill('Could not reach MusicBrainz: getaddrinfo ENOTFOUND musicbrainz.org'));
+  assert.equal(
+    out.reason,
+    'No artist could be checked for new albums. Could not reach MusicBrainz: getaddrinfo ENOTFOUND musicbrainz.org.',
+  );
+});
+
+test('a few failed artists are noted, not a failure', () => {
+  const out = releaseCheckOutcome(46, ['Not found in MusicBrainz', 'Not found in MusicBrainz']);
+  assert.equal(out.reason, null);
+  assert.equal(out.note, '2 artists could not be checked: Not found in MusicBrainz.');
+  assert.equal(releaseCheckOutcome(46, ['x.']).note, '1 artist could not be checked: x.');
+});
+
+test('a clean check, or nothing due, says nothing', () => {
+  assert.deepEqual(releaseCheckOutcome(46, []), { reason: null, note: null });
+  assert.deepEqual(releaseCheckOutcome(0, []), { reason: null, note: null });
 });

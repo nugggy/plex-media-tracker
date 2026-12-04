@@ -222,6 +222,7 @@ export async function runScan(skipQuickRefresh = false): Promise<Progress> {
     });
 
     const wanted = wantedTypes(settings);
+    const failures: string[] = [];
     for (const artist of due) {
       checkStop();
       progress.current = artist.name;
@@ -231,23 +232,38 @@ export async function runScan(skipQuickRefresh = false): Promise<Progress> {
       } catch (err) {
         // One artist failing must not take the whole scan down with it.
         store.setArtistError(artist.plex_key, (err as Error).message);
+        failures.push((err as Error).message);
       }
       progress.done += 1;
     }
 
-    // The music check finished, but if the quick part went wrong the banner says so.
-    if (!quickProblem) rememberDuration(kind);
+    // The music check finished, but if either half went wrong the banner says so.
+    const outcome = releaseCheckOutcome(due.length, failures);
+    // Kept until a scan gets through, since the hourly refresh replaces this
+    // run's banner long before anyone opens the app after a night-time scan.
+    store.setSetting('music_problem', outcome.reason ?? '');
+    const problem = outcome.reason ?? quickProblem;
+    if (!problem) rememberDuration(kind);
+    const summary =
+      outcome.reason ??
+      `Done. ${progress.newReleases} new ${progress.newReleases === 1 ? 'release' : 'releases'} found.${
+        outcome.note ? ` ${outcome.note}` : ''
+      }`;
     Object.assign(progress, {
       running: false,
-      phase: quickProblem ? 'failed' : 'done',
-      reason: quickProblem,
+      phase: problem ? 'failed' : 'done',
+      reason: problem,
       current: '',
       finishedAt: nowIso(),
-      message: `Done. ${progress.newReleases} new ${
-        progress.newReleases === 1 ? 'release' : 'releases'
-      } found.${watchlistNote ? ` ${watchlistNote}` : ''}`,
+      message: `${summary}${watchlistNote ? ` ${watchlistNote}` : ''}`,
     });
-    store.finishScanRecord(scanId, 'complete', artistsSeen, progress.newReleases, progress.message);
+    store.finishScanRecord(
+      scanId,
+      outcome.reason ? 'failed' : 'complete',
+      artistsSeen,
+      progress.newReleases,
+      progress.message,
+    );
   } catch (err) {
     const stopped = err instanceof Stopped;
     const message = stopped
@@ -276,6 +292,28 @@ export async function runScan(skipQuickRefresh = false): Promise<Progress> {
   }
 
   return getProgress();
+}
+
+/**
+ * What the release check adds to the end of a scan. When every artist failed,
+ * nothing was learnt and the scan counts as failed, so a run of "0 new
+ * releases found" can no longer hide a NAS that cannot reach MusicBrainz.
+ * When only some failed, the scan still counts, with a note of how many.
+ */
+export function releaseCheckOutcome(
+  checked: number,
+  failures: string[],
+): { reason: string | null; note: string | null } {
+  if (failures.length === 0) return { reason: null, note: null };
+  const first = failures[0]!.replace(/\.+$/, '');
+  if (failures.length === checked) {
+    return { reason: `No artist could be checked for new albums. ${first}.`, note: null };
+  }
+  const n = failures.length;
+  return {
+    reason: null,
+    note: `${n} ${n === 1 ? 'artist' : 'artists'} could not be checked: ${first}.`,
+  };
 }
 
 /* ------------------------------------------------------ artist identity */

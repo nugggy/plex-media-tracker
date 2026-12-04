@@ -1,6 +1,6 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { normaliseDate, datePrecision, searchArtist, browseReleaseGroups } from '../src/musicbrainz.ts';
+import { normaliseDate, datePrecision, searchArtist, browseReleaseGroups, unreachable } from '../src/musicbrainz.ts';
 
 /* ------------------------------------------------------------- dates */
 
@@ -105,4 +105,29 @@ test('a 404 is an answer, not something to retry', async () => {
   reset([404]);
   await assert.rejects(settle(searchArtist('Nobody')), /Not found in MusicBrainz/);
   assert.equal(calls.length, 1);
+});
+
+test('a failed connection says why, and is still tried three times', async () => {
+  const real = globalThis.fetch;
+  let tries = 0;
+  globalThis.fetch = (async () => {
+    tries += 1;
+    throw new TypeError('fetch failed', {
+      cause: Object.assign(new Error('getaddrinfo ENOTFOUND musicbrainz.org'), { code: 'ENOTFOUND' }),
+    });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(
+      settle(browseReleaseGroups('mbid')),
+      /^Error: Could not reach MusicBrainz: getaddrinfo ENOTFOUND musicbrainz\.org$/,
+    );
+    assert.equal(tries, 3);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a cause with only a code still names it', () => {
+  const err = unreachable(new TypeError('fetch failed', { cause: Object.assign(new AggregateError([]), { code: 'ETIMEDOUT' }) }));
+  assert.equal(err.message, 'Could not reach MusicBrainz: ETIMEDOUT');
 });

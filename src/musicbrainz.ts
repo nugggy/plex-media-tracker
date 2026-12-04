@@ -30,6 +30,20 @@ function sleep(ms: number): Promise<void> {
 
 export class MusicBrainzError extends Error {}
 
+/**
+ * fetch says only "fetch failed" when it cannot connect, and keeps the reason
+ * (no DNS answer, connection refused and so on) in its cause. That reason is
+ * what tells a NAS network problem apart from anything else, so it is kept.
+ * After 08/11/2026 every check from the NAS failed this way for weeks, and
+ * "fetch failed" alone gave nothing to go on.
+ */
+export function unreachable(err: unknown): Error {
+  if (!(err instanceof TypeError)) return err as Error;
+  const cause = err.cause as { message?: string; code?: string } | undefined;
+  const why = cause?.message || cause?.code || err.message;
+  return new Error(`Could not reach MusicBrainz: ${why}`, { cause: err });
+}
+
 async function mbFetch<T>(path: string, params: Record<string, string>): Promise<T> {
   const url = new URL(API + path);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
@@ -39,6 +53,8 @@ async function mbFetch<T>(path: string, params: Record<string, string>): Promise
     const res = await fetch(url, {
       headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
       signal: AbortSignal.timeout(30_000),
+    }).catch((err: unknown) => {
+      throw unreachable(err);
     });
     if (res.status === 503 || res.status === 429) {
       throw new MusicBrainzError('rate-limited');

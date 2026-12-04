@@ -296,6 +296,7 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
       watchlist_enabled: watchlistOn,
       machine_id: store.getSetting('plex_machine_id') || null,
       restart_needed: restartNeeded(),
+      music_problem: settings.music_problem || null,
       counts: {
         out: music.out + watch.out + eps.out,
         upcoming: music.upcoming + watch.upcoming + eps.upcoming,

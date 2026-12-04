@@ -77,7 +77,8 @@ const PHASE_TEXT = {
 
 export async function refreshState() {
   try {
-    const { configured, counts, progress, scans, machine_id, restart_needed } = await api('/api/state');
+    const { configured, counts, progress, scans, machine_id, restart_needed, music_problem } =
+      await api('/api/state');
     state.machineId = machine_id ?? null;
 
     updateFeedBadges(counts);
@@ -112,15 +113,17 @@ export async function refreshState() {
       state.step = null;
     }
 
-    // The two standing problems are repeated on every poll, since they hold
-    // until fixed. A finished sync is reported once per run: this poll repeats
+    // The standing problems are repeated on every poll, since they hold until
+    // fixed. A finished sync is reported once per run: this poll repeats
     // every fifteen seconds, and repeating the result would write over
     // whatever else the banner has said since, an error included.
     const standing = restart_needed
       ? 'The app has been updated. Close its window and open it again to finish, or new buttons will not work.'
       : !configured
         ? 'Plex is not set up yet. Open Settings and add your server URL and token.'
-        : null;
+        : !running && music_problem
+          ? `The last music check failed, so new albums are not being found. ${music_problem}`
+          : null;
     if (standing) {
       banner(standing);
     } else if ($('#banner').textContent === state.standingBanner && !$('#banner').hidden) {
