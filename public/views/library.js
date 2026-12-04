@@ -1,12 +1,13 @@
 /**
- * Library, Housekeeping: missing episodes, duplicates and upgrades.
+ * Library: the Missing episodes, Duplicates and Upgrades views, all drawn
+ * from one read of the server.
  */
 
 import { cmp, fold, plural } from '../feed.js';
 import { $, banner, el } from '../lib/dom.js';
 import { api } from '../lib/api.js';
 import { state } from '../lib/state.js';
-import { artwork, drawLongList, plexHref, plexLink, releaseArtwork, tile } from '../components.js';
+import { artwork, drawLongList, plexHref, plexLink, releaseArtwork, setBadge } from '../components.js';
 
 const RES_LABEL = { sd: 'SD', '480': '480p', '576': '576p', '720': '720p', '1080': '1080p', '4k': '4K' };
 
@@ -28,16 +29,19 @@ function renderLibrary() {
   const r = state.library;
   if (!r) return;
 
-  $('#lib-tiles').replaceChildren(
-    tile('Missing episodes', r.missingCount, `across ${plural(r.missing.length, 'season')}`),
-    tile('Duplicate files', r.duplicates.length, 'more than one copy held'),
-    tile('Below 1080p', r.upgrades.length, 'films worth replacing'),
-    tile(
-      'Film quality',
-      r.resolutions.find((x) => x.resolution === '1080')?.n ?? 0,
-      r.resolutions.map((x) => `${RES_LABEL[x.resolution] ?? x.resolution} ${x.n}`).join(' · '),
-    ),
+  // Each view's sub-tab carries its count, so the three can be compared
+  // without opening each one.
+  setBadge(
+    'missing',
+    r.missingCount,
+    `${plural(r.missingCount, 'episode')} missing across ${plural(r.missing.length, 'season')}`,
+    true,
   );
+  setBadge('duplicates', r.duplicates.length, `${plural(r.duplicates.length, 'item')} held more than once`, true);
+  setBadge('upgrades', r.upgrades.length, `${plural(r.upgrades.length, 'film')} below 1080p`, true);
+  $('#quality-summary').textContent = r.resolutions.length
+    ? `Films by quality: ${r.resolutions.map((x) => `${RES_LABEL[x.resolution] ?? x.resolution} ${x.n}`).join(' · ')}`
+    : '';
 
   renderMissing();
 
@@ -151,7 +155,7 @@ function renderMissing() {
 }
 
 /**
- * One housekeeping row. The poster comes through /thumb when the server sent
+ * One row in these views. The poster comes through /thumb when the server sent
  * one; without it, or if it fails to load, the title's first letter stands in.
  */
 function simpleRow(title, bits, ratingKey, thumb = null) {

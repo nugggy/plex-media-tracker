@@ -109,8 +109,8 @@ row is usually just the newest announced. A badge always sits beside the episode
 it describes, so a collapsed run of several episodes carries none of its own:
 open the row to see which episode is the premiere or the finale.
 
-**Following** holds what the app tracks for you, in three views: Watchlist,
-Artists and Search.
+**Following** holds what the app tracks for you, in two views: Watchlist and
+Artists.
 
 **Watchlist** is your Plex watchlist, 309 items at last count. Removing here
 removes it from Plex as well, and removing it in Plex removes it here. There is
@@ -122,16 +122,16 @@ could not be matched. Fix lets you choose between artists sharing a name or
 paste a MusicBrainz ID. Mute stops watching someone. An artist you followed by
 hand who later turns up in your Plex library is merged into one entry.
 
-Long lists (the watchlist, artists and films worth upgrading) load a hundred
-rows at a time and have an A to Z bar for jumping to a letter.
+Long lists (the watchlist, artists and Upgrades) load a hundred rows at a time
+and have an A to Z bar for jumping to a letter.
+
+**Discover** is for finding things you do not follow yet, in four views:
+Search, Suggestions, Trending and Friends. It opens on Search.
 
 **Search** looks up a film, show or artist and adds it without leaving the app.
 **Details** on a film or show opens the synopsis, cast, director, runtime and
 genres in the card. That comes from Plex and needs no key. On the rare title
 where Plex lists no cast, a TMDB key fills the actors in.
-
-**Discover** is for finding things you do not follow yet, in three views:
-Suggestions, Trending and Friends.
 
 **Suggestions** are built from what you already own. Artists come from
 ListenBrainz similar-artists, which needs no key. Films come from TMDB
@@ -189,9 +189,10 @@ is already on your own watchlist or on your server, and **Hide what I have**
 is ticked to start with so the list is what is new to you. **Add to watchlist**
 puts it on your real Plex watchlist, the same as Search does.
 
-**Library** is housekeeping on what is already on your server: missing
-episodes, duplicate files and films worth upgrading. It has a second view,
-Lyrics.
+**Library** is housekeeping on what is already on your server, in four views:
+Missing episodes, Duplicates, Upgrades and Lyrics. The first three each carry
+a count on their switch and a Re-read my library button, and Upgrades also
+says how many films you hold at each quality.
 
 **Lyrics** shows which tracks in your music library have no lyrics. Pick an
 artist, and an album if you like, or choose Whole library to see every track,

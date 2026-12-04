@@ -146,7 +146,7 @@ export async function refreshState() {
       if (state.tab === 'artists') loadArtists();
       if (state.tab === 'watchlist') loadWatchlist();
       if (state.tab === 'suggestions') loadSuggestions();
-      if (state.tab === 'housekeeping') loadLibrary();
+      if (['missing', 'duplicates', 'upgrades'].includes(state.tab)) loadLibrary();
     }
     state.wasRunning = running;
 

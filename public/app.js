@@ -34,8 +34,8 @@ import { loadGaps, loadWatchlist } from './views/watchlist.js';
  */
 const TAB_GROUPS = {
   following: ['watchlist', 'artists'],
-  discover: ['suggestions', 'trending', 'friends', 'search'],
-  library: ['housekeeping', 'lyrics'],
+  discover: ['search', 'suggestions', 'trending', 'friends'],
+  library: ['missing', 'duplicates', 'upgrades', 'lyrics'],
 };
 
 const groupOf = {};
@@ -72,7 +72,7 @@ function showTab(name) {
     });
   }
   if (view === 'search') renderSearch();
-  if (view === 'housekeeping') loadLibrary();
+  if (['missing', 'duplicates', 'upgrades'].includes(view)) loadLibrary();
   if (view === 'dash') loadDash();
   else stopNowPlaying();
   if (view === 'out' || view === 'upcoming') loadReleases();

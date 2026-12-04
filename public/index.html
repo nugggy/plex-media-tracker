@@ -96,7 +96,7 @@
         <div class="more-list">
           <button type="button" class="more-item" data-go="discover">
             <span class="more-title">Discover</span>
-            <span class="muted small">Suggestions, trending, friends and search</span>
+            <span class="muted small">Search, suggestions, trending and friends</span>
           </button>
           <button type="button" class="more-item" data-go="library">
             <span class="more-title">Library</span>
@@ -301,17 +301,44 @@
 
       </section>
 
-      <!-- Discover: suggestions, trending, friends, search ---------------- -->
+      <!-- Discover: search, suggestions, trending, friends ---------------- -->
       <section id="panel-discover" class="panel" role="tabpanel" aria-labelledby="tab-discover" hidden>
         <nav class="subtabs" role="tablist" aria-label="Discover">
-          <button class="subtab is-active" data-sub="suggestions" role="tab" id="subtab-suggestions" aria-controls="panel-suggestions" aria-selected="true" tabindex="0">Suggestions</button>
+          <button class="subtab is-active" data-sub="search" role="tab" id="subtab-search" aria-controls="panel-search" aria-selected="true" tabindex="0">Search</button>
+          <button class="subtab" data-sub="suggestions" role="tab" id="subtab-suggestions" aria-controls="panel-suggestions" aria-selected="false" tabindex="-1">Suggestions</button>
           <button class="subtab" data-sub="trending" role="tab" id="subtab-trending" aria-controls="panel-trending" aria-selected="false" tabindex="-1">Trending</button>
           <button class="subtab" data-sub="friends" role="tab" id="subtab-friends" aria-controls="panel-friends" aria-selected="false" tabindex="-1">Friends</button>
-          <button class="subtab" data-sub="search" role="tab" id="subtab-search" aria-controls="panel-search" aria-selected="false" tabindex="-1">Search</button>
         </nav>
 
+      <!-- Search -------------------------------------------------------- -->
+      <section id="panel-search" class="subpanel" role="tabpanel" aria-labelledby="subtab-search">
+        <div class="panel-head">
+          <p class="muted">
+            Search Plex and MusicBrainz, then add a film or show to your Plex watchlist, or start
+            watching an artist you do not own yet.
+          </p>
+        </div>
+        <div class="filters">
+          <input
+            type="search"
+            id="search-box" aria-label="Film, show or artist"
+            class="input search"
+            placeholder="Film, show or artist"
+            autocomplete="off"
+          />
+          <div class="chips" id="search-chips" role="group" aria-label="What to search">
+            <button type="button" class="chip is-on" data-sk="movie" aria-pressed="true">Films</button>
+            <button type="button" class="chip is-on" data-sk="show" aria-pressed="true">Shows</button>
+            <button type="button" class="chip is-on" data-sk="artist" aria-pressed="true">Artists</button>
+          </div>
+          <button type="button" class="btn btn-primary" id="search-go">Search</button>
+        </div>
+        <div class="filter-summary"><span id="search-summary"></span></div>
+        <div id="search-results" class="cards"></div>
+      </section>
+
       <!-- Suggestions --------------------------------------------------- -->
-      <section id="panel-suggestions" class="subpanel" role="tabpanel" aria-labelledby="subtab-suggestions">
+      <section id="panel-suggestions" class="subpanel" role="tabpanel" aria-labelledby="subtab-suggestions" hidden>
         <div class="panel-head">
           <p class="muted">
             Built from what you already have. Artists come from ListenBrainz, films and shows from
@@ -408,93 +435,66 @@
         <div id="fr-list" class="cards"></div>
       </section>
 
-      <!-- Search -------------------------------------------------------- -->
-      <section id="panel-search" class="subpanel" role="tabpanel" aria-labelledby="subtab-search" hidden>
-        <div class="panel-head">
-          <p class="muted">
-            Search Plex and MusicBrainz, then add a film or show to your Plex watchlist, or start
-            watching an artist you do not own yet.
-          </p>
-        </div>
-        <div class="filters">
-          <input
-            type="search"
-            id="search-box" aria-label="Film, show or artist"
-            class="input search"
-            placeholder="Film, show or artist"
-            autocomplete="off"
-          />
-          <div class="chips" id="search-chips" role="group" aria-label="What to search">
-            <button type="button" class="chip is-on" data-sk="movie" aria-pressed="true">Films</button>
-            <button type="button" class="chip is-on" data-sk="show" aria-pressed="true">Shows</button>
-            <button type="button" class="chip is-on" data-sk="artist" aria-pressed="true">Artists</button>
-          </div>
-          <button type="button" class="btn btn-primary" id="search-go">Search</button>
-        </div>
-        <div class="filter-summary"><span id="search-summary"></span></div>
-        <div id="search-results" class="cards"></div>
-      </section>
       </section>
 
-      <!-- Library: housekeeping, lyrics ----------------------------------- -->
+      <!-- Library: missing episodes, duplicates, upgrades, lyrics --------- -->
       <section id="panel-library" class="panel" role="tabpanel" aria-labelledby="tab-library" hidden>
         <nav class="subtabs" role="tablist" aria-label="Library">
-          <button class="subtab is-active" data-sub="housekeeping" role="tab" id="subtab-housekeeping" aria-controls="panel-housekeeping" aria-selected="true" tabindex="0">Housekeeping</button>
+          <button class="subtab is-active" data-sub="missing" data-label="Missing episodes" role="tab" id="subtab-missing" aria-controls="panel-missing" aria-selected="true" tabindex="0">
+            Missing episodes <span class="pill" data-count="missing" hidden>0</span>
+          </button>
+          <button class="subtab" data-sub="duplicates" data-label="Duplicates" role="tab" id="subtab-duplicates" aria-controls="panel-duplicates" aria-selected="false" tabindex="-1">
+            Duplicates <span class="pill" data-count="duplicates" hidden>0</span>
+          </button>
+          <button class="subtab" data-sub="upgrades" data-label="Upgrades" role="tab" id="subtab-upgrades" aria-controls="panel-upgrades" aria-selected="false" tabindex="-1">
+            Upgrades <span class="pill" data-count="upgrades" hidden>0</span>
+          </button>
           <button class="subtab" data-sub="lyrics" role="tab" id="subtab-lyrics" aria-controls="panel-lyrics" aria-selected="false" tabindex="-1">Lyrics</button>
         </nav>
 
-      <!-- Housekeeping -------------------------------------------------- -->
-      <section id="panel-housekeeping" class="subpanel" role="tabpanel" aria-labelledby="subtab-housekeeping">
+      <!-- Missing episodes ---------------------------------------------- -->
+      <section id="panel-missing" class="subpanel" role="tabpanel" aria-labelledby="subtab-missing">
         <div class="panel-head">
           <p class="muted">
-            Housekeeping on what is already on your server. Nothing here is fetched from the
-            internet; it all comes from the last check.
+            A gap is an episode missing between two you hold, which is certain. An aired hole is
+            an episode the show has broadcast that is not on the server. A season still airing is
+            never reported as broken.
           </p>
+        </div>
+        <div class="filters">
+          <input type="search" id="miss-filter" aria-label="Filter shows" class="input search" placeholder="Filter shows" />
+          <button type="button" class="btn btn-refresh" data-refresh="library">
+            Re-read my library
+          </button>
+        </div>
+        <div id="missing-list" class="artists"></div>
+      </section>
+
+      <!-- Duplicates ---------------------------------------------------- -->
+      <section id="panel-duplicates" class="subpanel" role="tabpanel" aria-labelledby="subtab-duplicates" hidden>
+        <div class="panel-head">
+          <p class="muted">More than one file for the same film or episode.</p>
         </div>
         <div class="filters">
           <button type="button" class="btn btn-refresh" data-refresh="library">
             Re-read my library
           </button>
-          <span class="muted small">
-            Reads your server over the network. Takes about fifteen seconds.
-          </span>
         </div>
-        <div class="tiles" id="lib-tiles"></div>
+        <div id="dupes-list" class="artists"></div>
+      </section>
 
-        <section class="chart-card">
-          <div class="chart-head">
-            <div>
-              <h2>Missing episodes</h2>
-              <p class="muted small">
-                A gap is an episode missing between two you hold, which is certain. An aired hole is
-                an episode the show has broadcast that is not on the server. A season still airing is
-                never reported as broken.
-              </p>
-            </div>
-            <input type="search" id="miss-filter" aria-label="Filter shows" class="input search" placeholder="Filter shows" />
-          </div>
-          <div id="missing-list" class="artists"></div>
-        </section>
-
-        <section class="chart-card">
-          <div class="chart-head">
-            <div>
-              <h2>Duplicate files</h2>
-              <p class="muted small">More than one file for the same thing.</p>
-            </div>
-          </div>
-          <div id="dupes-list" class="artists"></div>
-        </section>
-
-        <section class="chart-card">
-          <div class="chart-head">
-            <div>
-              <h2>Worth upgrading</h2>
-              <p class="muted small" id="upgrade-sub">Films held below 1080p.</p>
-            </div>
-          </div>
-          <div id="upgrades-list" class="artists"></div>
-        </section>
+      <!-- Upgrades ------------------------------------------------------ -->
+      <section id="panel-upgrades" class="subpanel" role="tabpanel" aria-labelledby="subtab-upgrades" hidden>
+        <div class="panel-head">
+          <p class="muted" id="upgrade-sub">Films held below 1080p.</p>
+        </div>
+        <div class="filters">
+          <button type="button" class="btn btn-refresh" data-refresh="library">
+            Re-read my library
+          </button>
+        </div>
+        <div class="filter-summary"><span id="quality-summary"></span></div>
+        <div id="upgrades-list" class="artists"></div>
       </section>
 
       <!-- Lyrics -------------------------------------------------------- -->
