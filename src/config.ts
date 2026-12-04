@@ -1,6 +1,7 @@
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mkdirSync, mkdtempSync, existsSync, renameSync, readFileSync } from 'node:fs';
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 
 import { APP_VERSION } from './version.ts';
 
@@ -108,6 +109,16 @@ export function allowedHosts(): Set<string> {
 }
 
 export const USER_AGENT = `PlexMediaTracker/${APP_VERSION} ( local personal use )`;
+
+/**
+ * Node tries each of a server's addresses for only 250 ms before moving to the
+ * next, and gives up once all have had their turn. MusicBrainz is in Germany,
+ * about 285 ms from the NAS, so from 08/11/2026 every connection to it timed
+ * out while closer services still answered. Two seconds an address leaves
+ * plenty of room for a slow route.
+ */
+export const CONNECT_ATTEMPT_MS = 2_000;
+setDefaultAutoSelectFamilyAttemptTimeout(CONNECT_ATTEMPT_MS);
 
 /**
  * True when the files on disk have moved to a newer version than the server

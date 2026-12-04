@@ -131,3 +131,8 @@ test('a cause with only a code still names it', () => {
   const err = unreachable(new TypeError('fetch failed', { cause: Object.assign(new AggregateError([]), { code: 'ETIMEDOUT' }) }));
   assert.equal(err.message, 'Could not reach MusicBrainz: ETIMEDOUT');
 });
+
+test('a far-off server gets two seconds an address to connect, not 250 ms', async () => {
+  const { getDefaultAutoSelectFamilyAttemptTimeout } = await import('node:net');
+  assert.equal(getDefaultAutoSelectFamilyAttemptTimeout(), 2_000);
+});
