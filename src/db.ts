@@ -477,11 +477,16 @@ export function setArtistError(plexKey: string, message: string): void {
   );
 }
 
+/**
+ * A good check also clears an error left by an earlier failed one, or the
+ * artist would keep counting as unresolved after the problem had gone.
+ */
 export function markArtistChecked(plexKey: string): void {
-  db.prepare('UPDATE artists SET last_checked_at = ?, last_error = NULL WHERE plex_key = ?').run(
-    nowIso(),
-    plexKey,
-  );
+  db.prepare(
+    `UPDATE artists SET last_checked_at = ?, last_error = NULL,
+       mb_status = CASE WHEN mb_status = 'error' AND mbid IS NOT NULL THEN 'resolved' ELSE mb_status END
+     WHERE plex_key = ?`,
+  ).run(nowIso(), plexKey);
 }
 
 export function setArtistMuted(plexKey: string, muted: boolean): void {

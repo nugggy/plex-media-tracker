@@ -232,3 +232,21 @@ test('a clean check, or nothing due, says nothing', () => {
   assert.deepEqual(releaseCheckOutcome(46, []), { reason: null, note: null });
   assert.deepEqual(releaseCheckOutcome(0, []), { reason: null, note: null });
 });
+
+test('a good check clears an error left by a failed one', () => {
+  artist('err1', 'Was Failing', 'mb-err1');
+  store.setArtistMbid('err1', 'mb-err1', 'resolved');
+  store.setArtistError('err1', 'Could not reach MusicBrainz: connect ETIMEDOUT');
+  assert.equal(store.getArtist('err1')!.mb_status, 'error');
+  store.markArtistChecked('err1');
+  const row = store.getArtist('err1')!;
+  assert.equal(row.mb_status, 'resolved');
+  assert.equal(row.last_error, null);
+});
+
+test('a check never marks an artist without an ID as resolved', () => {
+  artist('err2', 'No Identity');
+  store.setArtistError('err2', 'fetch failed');
+  store.markArtistChecked('err2');
+  assert.equal(store.getArtist('err2')!.mb_status, 'error');
+});
