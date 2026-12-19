@@ -33,25 +33,38 @@ token reaches your watchlist, because it is an account token.
 
 ## Keeping it current
 
-One button, **Check for updates**, does everything, in two steps.
+One button, **Check for updates**, does everything, in two halves that run
+side by side.
 
-Step 1 is quick, a couple of minutes. It re-reads your Plex library, syncs the
+The quick half takes under a minute. It re-reads your Plex library, syncs the
 watchlist, pulls episode schedules and checks film release dates. None of it
-touches MusicBrainz.
+touches MusicBrainz. The parts that use different services run at the same
+time, and the long reads (library pages, show schedules, film dates) are done
+several at once.
 
-Step 2 asks MusicBrainz about your artists, and MusicBrainz allows only one
-request per second. It only asks about artists not checked in the last week, so
+The music half asks MusicBrainz about your artists, and MusicBrainz allows only
+one request per second, so that half cannot be sped up the same way. It only
+asks about artists not checked within the "Re-check each artist every" setting, so
 most runs are short. The first run, or one after a long gap, takes twenty to
-forty minutes.
+forty minutes. When MusicBrainz is busy and turns requests away, every request
+slows down for a couple of minutes and each one is tried up to five times
+before that artist is left for the next run.
 
-The progress strip says which step is running. You can press Stop at any point
+The progress strip says what the music half is doing, with the quick half on a
+line of its own, and about how long is left. You can press Stop at any point
 and everything done so far is saved.
 
-Step 1 also runs on its own when the app starts, so opening the dashboard
+The quick half also runs on its own when the app starts, so opening the dashboard
 shows current watchlist and episode information without you pressing anything.
 It is skipped when a full refresh finished cleanly in the last two hours, which
 keeps the phone from re-syncing every time it is opened. Turn it off in
 Settings if you would rather it did not run at all.
+
+Anything else the app is waiting on shows a thin bar along the top of the
+page, with what it is loading and about how long is left. The estimate comes
+from how long the same thing took the last few times on that device. The
+Suggestions, Trending and Lyrics jobs each have their own strip with a count,
+time so far and time left, timed against their last good run.
 
 A start-up refresh only rewalks a show's episodes when the watchlist says its
 last episode date moved, or when it has not been walked for twelve hours.
@@ -137,7 +150,8 @@ where Plex lists no cast, a TMDB key fills the actors in.
 ListenBrainz similar-artists, which needs no key. Films come from TMDB
 recommendations, seeded from the films on your watchlist, and shows from TMDB's
 television recommendations, seeded from the shows on your watchlist. Both need
-the same free TMDB key as film dates. Building takes a few minutes.
+the same free TMDB key as film dates. Music, films and shows are built side by
+side. Building takes a few minutes.
 
 Every suggestion carries a picture and a line or two about it. Films and shows
 use the poster and synopsis TMDB already sends with a recommendation, so they
@@ -153,9 +167,16 @@ lean heavily on catalogue. Tick **Include previous years** for the rest.
 **Trending** is what is popular right now, rather than what is coming for
 things you already follow. Films and shows come from TMDB's weekly trending
 list and need the same free TMDB key as film dates and Suggestions; without
-one they cannot be fetched at all. Country music comes from the US Apple
-chart and needs no key, so the country album chart works regardless. The app
-does not track singles, so there is no singles chart.
+one they cannot be fetched at all. Country albums come from the US Apple
+chart and need no key, so the country album chart works regardless.
+
+**Country top 40** is Billboard's Country Airplay chart, what mainstream US
+country radio is playing, cut to the top 40. Billboard publishes it weekly; the
+app reads it every day, so a new week's chart shows the day it lands. Billboard
+has no feed, so the app reads the chart page itself. If Billboard changes the
+page, the top 40 stops refreshing and the tab says it is showing the previous
+chart. Watch artist follows the song's first artist, after trying the whole
+credit, so a duo is followed as one act.
 
 Each chart runs fifty deep, and the Catalogue tickbox hides anything released
 more than a year ago. Shows are exempt from that rule, because the only date
@@ -172,10 +193,12 @@ than pretending the chart is shorter than it really is. For albums that
 rank is Apple's own chart position; for films and shows it is
 our position after removing TMDB's duplicate entries, not TMDB's.
 
-Building the chart takes a little over two minutes, most of it MusicBrainz
-matching each country artist at its one-request-a-second limit. The charts
-are weekly, so once they are more than a week old the app rebuilds them on its
-own, when it starts or when you open Trending. It waits while a music scan is
+Building the charts takes a few minutes, most of it MusicBrainz matching each
+country artist at its one-request-a-second limit, though artists are
+remembered for a fortnight. The weekly charts are rebuilt on their own once
+they are more than a week old, and the top 40 once it is more than a day old,
+when the app starts, when you open Trending, and on the NAS every fifteen
+minutes. Only the charts that are due are rebuilt. It waits while a music scan is
 running, and after a failed rebuild it leaves it six hours before trying
 again.
 
@@ -187,7 +210,9 @@ by default, and a title several friends share floats to the top with their
 names on it; pick one friend to see only theirs. Each row says when the title
 is already on your own watchlist or on your server, and **Hide what I have**
 is ticked to start with so the list is what is new to you. **Add to watchlist**
-puts it on your real Plex watchlist, the same as Search does.
+puts it on your real Plex watchlist, the same as Search does. **Refresh** reads
+your friends' lists again and also re-reads your own library and watchlist, so
+those marks are current; that shows in the progress strip at the top.
 
 **Library** is housekeeping on what is already on your server, in four views:
 Missing episodes, Duplicates, Upgrades and Lyrics. The first three each carry
@@ -280,7 +305,7 @@ npm run typecheck
 | `src/musicbrainz.ts` | MusicBrainz, including the rate limiter |
 | `src/suggestions.ts` | ListenBrainz and Plex similar-item suggestions |
 | `src/artistinfo.ts` | An artist's photograph and description, from MusicBrainz and Wikidata |
-| `src/trending.ts` | The TMDB and Apple charts, matching them to Plex and MusicBrainz, and what gets stored |
+| `src/trending.ts` | The TMDB, Apple and Billboard charts, matching them to Plex and MusicBrainz, and what gets stored |
 | `src/youtube.ts` | Resolving a title to a YouTube video to embed |
 | `src/details.ts` | Synopsis and cast behind a search result |
 | `src/matching.ts` | Title and artist name normalisation |
@@ -295,7 +320,7 @@ On a PC the server binds to `127.0.0.1` only, so it is not reachable from other
 machines on your network. In the NAS container it listens on the network, and
 then every call except signing in needs a session (`src/auth.ts`). Neither your
 Plex token nor your TMDB key is ever sent to the browser or the phone. All artwork, including the Trending charts', is proxied through the
-server too, so the browser never contacts Plex, Apple or TMDB directly.
+server too, so the browser never contacts Plex, Apple, Billboard or TMDB directly.
 
 ## Known rough edges
 

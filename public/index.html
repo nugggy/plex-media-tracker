@@ -11,6 +11,11 @@
     />
   </head>
   <body>
+    <!-- Anything the page is waiting on, with roughly how long is left. See lib/loading.js. -->
+    <div id="loadbar" class="loadbar" role="status" aria-live="polite" hidden>
+      <div class="loadbar-track"><div class="loadbar-fill"></div></div>
+      <span class="loadbar-text">Loading</span>
+    </div>
     <header class="topbar">
       <div class="brand">
         <svg class="disc" viewBox="0 0 40 40" aria-hidden="true">
@@ -44,6 +49,7 @@
       <div class="bar"><div id="progress-fill" class="bar-fill"></div></div>
       <div id="progress-eta" class="small"></div>
       <div id="progress-current" class="muted small"></div>
+      <div id="progress-alongside" class="muted small" hidden></div>
     </div>
 
     <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
@@ -346,6 +352,7 @@
           </p>
           <button type="button" class="btn" id="suggest-btn">Build suggestions</button>
         </div>
+        <div id="sg-progress" class="progress progress-inline" role="status" aria-live="off" hidden></div>
         <div class="filters">
           <input
             type="search"
@@ -371,12 +378,14 @@
       <section id="panel-trending" class="subpanel" role="tabpanel" aria-labelledby="subtab-trending" hidden>
         <div class="panel-head">
           <p class="muted">
-            What is popular right now. Films and shows from TMDB, country music from the US
-            Apple chart.
+            What is popular right now. Films and shows from TMDB, country albums from the US
+            Apple chart, and the country top 40 from Billboard's Country Airplay chart, which is
+            checked every day.
           </p>
           <button type="button" class="btn" id="trending-btn">Build trending</button>
         </div>
         <div id="tr-notice" class="notice" role="status" hidden></div>
+        <div id="tr-progress" class="progress progress-inline" role="status" aria-live="off" hidden></div>
         <div class="filters">
           <input
             type="search"
@@ -389,6 +398,7 @@
             <button type="button" class="chip is-on" data-tr="movie" aria-pressed="true">Films</button>
             <button type="button" class="chip is-on" data-tr="show" aria-pressed="true">Shows</button>
             <button type="button" class="chip is-on" data-tr="album" aria-pressed="true">Albums</button>
+            <button type="button" class="chip is-on" data-tr="song" aria-pressed="true">Country top 40</button>
           </div>
           <select class="input" id="tr-held" aria-label="Filter by Plex">
             <option value="all">In Plex or not</option>
@@ -408,7 +418,8 @@
         <div class="panel-head">
           <p class="muted">
             What your Plex friends have on their watchlists. Only friends who share their
-            watchlist appear with anything in it.
+            watchlist appear with anything in it. Refresh also re-reads your own library and
+            watchlist, so In Plex and On my watchlist are current.
           </p>
           <button type="button" class="btn" id="fr-refresh">Refresh</button>
         </div>
@@ -512,6 +523,7 @@
             <button type="button" class="btn" id="ly-save" disabled>Save to Plex</button>
           </div>
         </div>
+        <div id="ly-progress" class="progress progress-inline" role="status" aria-live="off" hidden></div>
         <p class="ly-overview muted" id="ly-overview" hidden></p>
         <div class="filters">
           <select class="input" id="ly-artist" aria-label="Artist">

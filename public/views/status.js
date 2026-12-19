@@ -7,7 +7,9 @@
 import { $, banner, el } from '../lib/dom.js';
 import { api, post } from '../lib/api.js';
 import { state } from '../lib/state.js';
+import { fraction, timeLeftText } from '../lib/progress.js';
 import { loadArtists } from './artists.js';
+import { loadFriends } from './friends.js';
 import { loadLibrary } from './library.js';
 import { loadReleases, prefetchFeed, updateFeedBadges } from './releases.js';
 import { loadSuggestions } from './suggestions.js';
@@ -67,12 +69,16 @@ $('#stop-btn').addEventListener('click', async (e) => {
   }
 });
 
+/**
+ * A full check runs the quick refresh alongside the MusicBrainz work, so the
+ * phase names the MusicBrainz step and the quick refresh has its own line.
+ */
 const PHASE_TEXT = {
-  refresh: 'Step 1 of 2: your Plex library, watchlist, episodes and film dates',
+  refresh: 'Refreshing your Plex library, watchlist, episodes and film dates',
   watchlist: 'Syncing your Plex watchlist',
   plex: 'Reading your music library',
-  identify: 'Step 2 of 2: identifying artists in MusicBrainz',
-  releases: 'Step 2 of 2: checking artists for new records',
+  identify: 'Identifying artists in MusicBrainz',
+  releases: 'Checking artists for new records',
 };
 
 export async function refreshState() {
@@ -104,13 +110,17 @@ export async function refreshState() {
       $('#progress-count').textContent = progress.total
         ? `${progress.done} of ${progress.total}`
         : '';
-      $('#progress-fill').style.width = progress.total
-        ? `${Math.round((progress.done / progress.total) * 100)}%`
-        : '4%';
+      $('#progress-fill').style.width = `${Math.round(fraction(progress) * 100)}%`;
       $('#progress-current').textContent = progress.current;
-      $('#progress-eta').textContent = timeLeftText(progress);
+      // The artist check is most of a full scan's time, so its own pace is the better guide.
+      $('#progress-eta').textContent = timeLeftText(progress, state.step, {
+        paceWins: progress.phase === 'releases',
+      });
+      const alongside = progress.alongside ?? '';
+      $('#progress-alongside').textContent = alongside ? `Alongside: ${alongside}` : '';
+      $('#progress-alongside').hidden = !alongside;
     } else {
-      state.step = null;
+      state.step = {};
     }
 
     // The standing problems are repeated on every poll, since they hold until
@@ -149,6 +159,9 @@ export async function refreshState() {
       if (state.tab === 'artists') loadArtists();
       if (state.tab === 'watchlist') loadWatchlist();
       if (state.tab === 'suggestions') loadSuggestions();
+      // Friends' lists are marked against your library and watchlist, which a
+      // Refresh there has just re-read.
+      if (state.tab === 'friends') loadFriends();
       if (['missing', 'duplicates', 'upgrades'].includes(state.tab)) loadLibrary();
     }
     state.wasRunning = running;
@@ -159,47 +172,6 @@ export async function refreshState() {
     banner(err.message);
     scheduleNextPoll(false);
   }
-}
-
-/**
- * A rough time left. A step with a count (artists checked so far) is timed
- * from its own pace; otherwise the last good run of the same kind sets the
- * expectation. Neither is exact, so it is always worded as "about".
- */
-function timeLeftText(progress) {
-  const now = Date.now();
-  const elapsed = (now - Date.parse(progress.startedAt)) / 1000;
-
-  // Restart the step clock whenever the phase changes or the count goes back.
-  const step = state.step;
-  if (!step || step.phase !== progress.phase || progress.done < step.done) {
-    state.step = { phase: progress.phase, at: now, done: progress.done };
-  }
-  let stepLeft = null;
-  const counted = progress.done - state.step.done;
-  const stepSeconds = (now - state.step.at) / 1000;
-  if (progress.total > 0 && counted >= 2 && stepSeconds >= 5) {
-    stepLeft = ((progress.total - progress.done) * stepSeconds) / counted;
-  }
-
-  let left = null;
-  if (progress.phase === 'releases' && stepLeft !== null) left = stepLeft;
-  else if (progress.expectedSeconds) left = Math.max(progress.expectedSeconds - elapsed, stepLeft ?? 0);
-  else left = stepLeft;
-
-  const soFar = `${formatDuration(elapsed)} so far`;
-  if (left === null) return `${soFar}. Working out how long is left.`;
-  if (left < 15) return `${soFar}. Nearly done.`;
-  return `${soFar}. About ${formatDuration(left)} to go, roughly ${formatDuration(elapsed + left)} in all.`;
-}
-
-function formatDuration(seconds) {
-  if (seconds < 60) return 'under a minute';
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
 function scheduleNextPoll(running) {

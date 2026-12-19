@@ -6,18 +6,30 @@ import { join } from 'node:path';
 
 // Its own throwaway database, since importing trending opens one.
 process.env.PLEX_TRACKER_DATA_DIR = mkdtempSync(join(tmpdir(), 'pmt-trendingauto-'));
-const { trendingStale, shouldAutoBuild, buildableKinds, maybeAutoBuildTrending } = await import(
+const { trendingStale, staleKinds, shouldAutoBuild, buildableKinds, maybeAutoBuildTrending } = await import(
   '../src/trendingauto.ts'
 );
 
 const NOW = Date.parse('2026-10-13T00:00:00Z');
 const daysBefore = (n: number) => new Date(NOW - n * 86_400_000).toISOString();
-const all = (iso: string | null) => ({ movie: iso, show: iso, album: iso });
+/** The weekly charts at one age, and the daily top 40 built today. */
+const all = (iso: string | null) => ({ movie: iso, show: iso, album: iso, song: daysBefore(0.5) });
 
 /* ------------------------------------------------------------ staleness */
 
 test('charts built this week are not stale', () => {
   assert.equal(trendingStale(all(daysBefore(3)), true, NOW), false);
+});
+
+test('the country top 40 is stale after a day, while the weekly charts are not', () => {
+  const at = { ...all(daysBefore(3)), song: daysBefore(1.5) };
+  assert.equal(trendingStale(at, true, NOW), true);
+  assert.deepEqual(staleKinds(at, true, NOW), ['song']);
+});
+
+test('only the charts that are due are named for a rebuild', () => {
+  const at = { movie: daysBefore(8), show: daysBefore(2), album: daysBefore(9), song: daysBefore(0.2) };
+  assert.deepEqual(staleKinds(at, true, NOW), ['movie', 'album']);
 });
 
 test('a chart more than a week old makes the charts stale', () => {
@@ -32,10 +44,11 @@ test('charts never built are stale', () => {
   assert.equal(trendingStale(all(null), true, NOW), true);
 });
 
-test('without a TMDB key only the albums chart counts, since films and shows can never build', () => {
-  assert.deepEqual(buildableKinds(false), ['album']);
-  assert.equal(trendingStale({ movie: null, show: null, album: daysBefore(2) }, false, NOW), false);
-  assert.equal(trendingStale({ movie: null, show: null, album: daysBefore(9) }, false, NOW), true);
+test('without a TMDB key only the country charts count, since films and shows can never build', () => {
+  assert.deepEqual(buildableKinds(false), ['album', 'song']);
+  const today = daysBefore(0.5);
+  assert.equal(trendingStale({ movie: null, show: null, album: daysBefore(2), song: today }, false, NOW), false);
+  assert.equal(trendingStale({ movie: null, show: null, album: daysBefore(9), song: today }, false, NOW), true);
 });
 
 test('a build stamped in the future is not trusted', () => {

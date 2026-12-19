@@ -226,10 +226,79 @@ test('there is no singles chart any more, and stored single rows are cleared', a
   const { builtAt, listTrending } = await import('../src/trending.ts');
   db.exec(`INSERT OR REPLACE INTO trending_items (kind, id, rank, title, built_at)
            VALUES ('album', 'a1', 1, 'An album', '2026-10-01T00:00:00.000Z')`);
-  assert.deepEqual(Object.keys(builtAt()).sort(), ['album', 'movie', 'show']);
+  assert.deepEqual(Object.keys(builtAt()).sort(), ['album', 'movie', 'show', 'song']);
   assert.equal(listTrending().some((r) => (r.kind as string) === 'single'), false);
   assert.equal(
     (db.prepare("SELECT COUNT(*) AS n FROM trending_items WHERE kind = 'single'").get() as { n: number }).n,
     0,
   );
+});
+
+/* ------------------------------------------------------ Billboard top 40 */
+
+const { parseBillboardChart, leadArtist, songArtists } = await import('../src/trending.ts');
+
+/** One chart row, shaped like Billboard's page, artwork lazy-loaded or not. */
+function billboardRow(title: string, artists: string, art: string, lazy = false): string {
+  const img = lazy
+    ? `<img class="c-lazy-image__img" src="https://www.billboard.com/assets/lazyload-fallback.gif" data-lazy-src="${art}" alt="">`
+    : `<img class="c-lazy-image__img" src="${art}" alt="">`;
+  return `<div class="o-chart-results-list-row-container"><ul><li><span>1</span></li>
+    <li><div>${img}</div></li>
+    <li><ul><li><h3 id="title-of-a-story" class="c-title a-no-trucate"> ${title} </h3>
+    <span class="c-label a-no-trucate"> ${artists} </span></li></ul></li></ul>
+    <div data-detail="1"><h3 id="" class="c-title">Debut Position</h3></div></div>`;
+}
+
+const chartPage = [
+  billboardRow(
+    'Jaded',
+    '<a href="https://www.billboard.com/artist/koe-wetzel/">Koe Wetzel</a> &amp; <a href="#">Ella Langley</a>',
+    'https://charts-static.billboard.com/img/2026/08/jaded-180x180.jpg',
+  ),
+  billboardRow(
+    'Get To Drinkin&#039;',
+    'Zach John King',
+    'https://charts-static.billboard.com/img/2026/03/zjk-180x180.jpg',
+    true,
+  ),
+  billboardRow('Say So', 'Dan + Shay', 'https://example.com/not-billboard.jpg'),
+].join('\n');
+
+test('a Billboard chart page becomes ranked song rows', () => {
+  const rows = parseBillboardChart(`<html>${chartPage}</html>`);
+  assert.deepEqual(
+    rows.map((r) => [r.kind, r.rank, r.title, r.subtitle]),
+    [
+      ['song', 1, 'Jaded', 'Koe Wetzel & Ella Langley'],
+      ['song', 2, "Get To Drinkin'", 'Zach John King'],
+      ['song', 3, 'Say So', 'Dan + Shay'],
+    ],
+  );
+  assert.equal(rows[0]!.link, 'https://www.billboard.com/charts/country-airplay/?rank=1');
+});
+
+test('lazy-loaded Billboard artwork is found, and artwork from anywhere else is dropped', () => {
+  const rows = parseBillboardChart(chartPage);
+  assert.equal(rows[1]!.thumb, 'https://charts-static.billboard.com/img/2026/03/zjk-180x180.jpg');
+  assert.equal(rows[2]!.thumb, null);
+});
+
+test('the chart stops at the top 40', () => {
+  const page = Array.from({ length: 60 }, (_, i) => billboardRow(`Song ${i + 1}`, 'Someone', 'x')).join('');
+  const rows = parseBillboardChart(page);
+  assert.equal(rows.length, 40);
+  assert.equal(rows[39]!.title, 'Song 40');
+});
+
+test('a page whose layout has changed gives no rows rather than wrong ones', () => {
+  assert.deepEqual(parseBillboardChart('<html><h3>Jaded</h3></html>'), []);
+});
+
+test('a duet or feature is watched through its first artist, after trying the whole credit', () => {
+  assert.equal(leadArtist('Koe Wetzel & Ella Langley'), 'Koe Wetzel');
+  assert.equal(leadArtist('Morgan Wallen Featuring Tate McRae'), 'Morgan Wallen');
+  assert.equal(leadArtist('Luke Combs'), 'Luke Combs');
+  assert.deepEqual(songArtists('Brooks & Dunn'), ['Brooks & Dunn', 'Brooks']);
+  assert.deepEqual(songArtists('Dan + Shay'), ['Dan + Shay']);
 });

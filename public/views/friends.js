@@ -7,6 +7,7 @@ import { $, banner, el } from '../lib/dom.js';
 import { api, latest, post } from '../lib/api.js';
 import { state } from '../lib/state.js';
 import { addToWatchlistButton, togglePlayer, wireChips } from '../components.js';
+import { refreshState } from './status.js';
 
 /* --------------------------------------------------------------- friends */
 
@@ -152,12 +153,21 @@ $('#fr-hide-held').addEventListener('change', (e) => {
 
 wireChips('#fr-chips', 'fr', () => state.friends.filters.kinds, renderFriends);
 
+/**
+ * Refresh reads friends' watchlists again and, on the server, re-reads your
+ * own library and watchlist in the background. That shows in the sync strip
+ * at the top with its time left, and the list is read once more when it
+ * finishes (see status.js), so the In Plex and On my watchlist marks catch up.
+ */
 $('#fr-refresh').addEventListener('click', async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
+  banner('');
   try {
-    await post('/api/friends/refresh');
+    const { syncing } = await post('/api/friends/refresh');
     state.friends.listLoaded = false;
+    if (syncing) refreshState();
+    else banner('Friends refreshed. Your library was not re-read because another sync is running.', 'info');
     await loadFriends();
   } catch (err) {
     banner(err.message);

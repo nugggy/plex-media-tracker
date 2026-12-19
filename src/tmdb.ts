@@ -12,6 +12,7 @@
 import { db } from './db.ts';
 import * as store from './db.ts';
 import { nowIso } from './dates.ts';
+import { mapLimit } from './pool.ts';
 import type { ChartRow } from './trending.ts';
 
 const API = 'https://api.themoviedb.org/3';
@@ -149,6 +150,8 @@ export function filmsDueForDates(now: number = Date.now()): { rating_key: string
     .all(undatedCutoff, datedCutoff) as { rating_key: string; title: string }[];
 }
 
+const FILM_WORKERS = 4;
+
 export async function syncFilmDates(
   onProgress?: (m: string) => void,
   shouldStop: () => boolean = () => false,
@@ -170,12 +173,13 @@ export async function syncFilmDates(
   }
 
   const films = filmsDueForDates();
+  // TMDB allows dozens of requests a second; four films at a time is well inside that.
+  let done = 0;
+  let keyRejected = false;
 
-  for (let i = 0; i < films.length; i += 1) {
+  await mapLimit(films, FILM_WORKERS, async (film) => {
     // Each film's dates are saved as they arrive, so stopping loses nothing.
-    if (shouldStop()) break;
-    const film = films[i]!;
-    onProgress?.(`Film dates, ${i + 1} of ${films.length}: ${film.title}`);
+    if (shouldStop() || keyRejected) return;
     try {
       const existing = db.prepare('SELECT tmdb_id FROM film_dates WHERE rating_key = ?').get(
         film.rating_key,
@@ -184,7 +188,7 @@ export async function syncFilmDates(
       const tmdbId = existing?.tmdb_id ?? (await tmdbIdFor(film.rating_key, plexToken));
       if (!tmdbId) {
         result.failed += 1;
-        continue;
+        return;
       }
       const dates = await lookup(tmdbId, key);
       db.prepare(
@@ -208,10 +212,13 @@ export async function syncFilmDates(
       result.failed += 1;
       if ((err as Error).message.includes('rejected the API key')) {
         result.message = 'TMDB rejected the API key. Check it in Settings.';
-        break;
+        keyRejected = true;
       }
+    } finally {
+      done += 1;
+      onProgress?.(`Film dates, ${done} of ${films.length}: ${film.title}`);
     }
-  }
+  });
 
   if (!result.message) {
     result.message = `${result.checked} films dated, ${result.withDigital} with a digital date.`;

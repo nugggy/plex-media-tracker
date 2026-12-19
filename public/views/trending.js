@@ -5,6 +5,7 @@
 import { fold, plural, formatDate, relativeDays, filterCatalogue, daysSince } from '../feed.js';
 import { $, banner, el } from '../lib/dom.js';
 import { api, poller, post } from '../lib/api.js';
+import { renderJobProgress } from '../lib/progress.js';
 import { state } from '../lib/state.js';
 import {
   addToWatchlistButton,
@@ -37,10 +38,15 @@ export async function loadTrending() {
   }
 }
 
-/** Days since the oldest chart was built, or null when none has been. */
+/**
+ * Days since the oldest weekly chart was built, or null when none has been.
+ * The daily top 40 is left out: it is rebuilt every day by itself, so a day
+ * old is normal for it and says nothing about the rest.
+ */
 function chartAge() {
-  const ages = Object.values(state.trendingBuiltAt ?? {})
-    .map((d) => daysSince(d))
+  const ages = Object.entries(state.trendingBuiltAt ?? {})
+    .filter(([kind]) => kind !== 'song')
+    .map(([, d]) => daysSince(d))
     .filter((n) => n !== null);
   return ages.length ? Math.max(...ages) : null;
 }
@@ -52,9 +58,10 @@ function chartAge() {
  */
 function renderTrendingNotice() {
   const notice = $('#tr-notice');
+  // A build under way shows in its own strip, with how long is left.
   if (state.trendingBuilding) {
-    notice.replaceChildren(el('span', {}, 'Rebuilding the charts…'));
-    notice.hidden = false;
+    notice.hidden = true;
+    notice.replaceChildren();
     return;
   }
   if (!state.trendingStale || !state.trending.length) {
@@ -141,8 +148,8 @@ function renderTrending() {
   }
 }
 
-const TR_KIND_ORDER = ['movie', 'show', 'album'];
-const TR_KIND_LABEL = { movie: 'Films', show: 'Shows', album: 'Albums' };
+const TR_KIND_ORDER = ['movie', 'show', 'album', 'song'];
+const TR_KIND_LABEL = { movie: 'Films', show: 'Shows', album: 'Albums', song: 'Country top 40' };
 
 /**
  * The heading above one chart's run of posters. Built per kind rather than
@@ -216,7 +223,7 @@ function trendingCard(t) {
                 {
                   // 'single' here only tells the YouTube lookup to search for
                   // music rather than a trailer.
-                  kind: t.kind === 'album' ? 'single' : t.kind,
+                  kind: t.kind === 'album' || t.kind === 'song' ? 'single' : t.kind,
                   title: t.title,
                   subtitle: t.subtitle,
                 },
@@ -249,6 +256,8 @@ function trendingCard(t) {
  */
 function trendingHeldTag(t) {
   if (t.in_library) return el('span', { class: 'tag held' }, '✓ In Plex');
+  // A song is never checked against the library, which is read album by album.
+  if (t.kind === 'song') return null;
   const checked = t.kind === 'movie' || t.kind === 'show' ? t.guid : t.mbid;
   return checked ? el('span', { class: 'tag not-held' }, 'Not in Plex') : null;
 }
@@ -334,20 +343,26 @@ async function startTrendingBuild(btn) {
 
 $('#trending-btn').addEventListener('click', (e) => startTrendingBuild(e.currentTarget));
 
+/** Kept between polls for the time-left estimate. */
+const trClock = {};
+
 async function pollTrending() {
   try {
-    const { running, message } = await api('/api/trending/progress');
+    const p = await api('/api/trending/progress');
+    const { running, message, ok } = p;
     $('#trending-btn').disabled = running;
     $('#trending-btn').textContent = running ? 'Building…' : 'Build trending';
     if (state.trendingBuilding !== running) {
       state.trendingBuilding = running;
       renderTrendingNotice();
     }
+    renderJobProgress($('#tr-progress'), p, trClock);
     // banner(), not #tr-summary: loadTrending() below re-renders the summary
     // line straight after this, which would overwrite it in milliseconds and
     // the finished message (in particular which chart failed and is showing
-    // stale data) would never actually be read.
-    if (message) banner(message, running ? 'info' : 'ok');
+    // stale data) would never actually be read. While running, the strip
+    // above the list carries the detail instead.
+    if (!running && message) banner(message, ok === false ? undefined : 'ok');
     if (!running) loadTrending();
     return running;
   } catch {
@@ -355,6 +370,7 @@ async function pollTrending() {
     $('#trending-btn').textContent = 'Build trending';
     state.trendingBuilding = false;
     renderTrendingNotice();
+    renderJobProgress($('#tr-progress'), null, trClock);
     return false;
   }
 }

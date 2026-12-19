@@ -33,6 +33,11 @@ export interface Progress {
   reason: string | null;
   /** How long the last good run of this kind took, for the time-left estimate. */
   expectedSeconds: number | null;
+  /**
+   * What the quick refresh is doing while a full check runs it alongside the
+   * MusicBrainz work, or '' when it is not running.
+   */
+  alongside: string;
 }
 
 const progress: Progress = {
@@ -47,6 +52,7 @@ const progress: Progress = {
   finishedAt: null,
   reason: null,
   expectedSeconds: null,
+  alongside: '',
 };
 
 const NOT_CONFIGURED = 'Plex is not set up yet. Open Settings and add your server.';
@@ -128,50 +134,55 @@ export async function runScan(skipQuickRefresh = false): Promise<Progress> {
     newReleases: 0,
     startedAt: nowIso(),
     finishedAt: null,
+    alongside: '',
   });
 
   const scanId = store.startScanRecord();
   let artistsSeen = 0;
   let watchlistNote = '';
   let quickProblem: string | null = null;
+  let quick: Promise<void> = Promise.resolve();
 
   try {
-    /* Phase 0: everything quick. Library, watchlist, episodes, film dates.
-       Runs first so the fast results appear before the long music wait.
-       The Artists tab skips it, because it only wants the MusicBrainz half. */
+    // Both halves below talk to the Plex server, so it is found once, first.
+    const relayNote = await ensurePlexUrl();
+    if (relayNote) progress.message = relayNote;
+
+    /* The quick half: library, watchlist, episodes, film dates. It talks to
+       Plex, plex.tv, TVMaze and TMDB and the music check talks to
+       MusicBrainz, so the two run side by side rather than one after the
+       other; the scan used to spend its first minute or two on this before
+       MusicBrainz was asked anything. The Artists tab skips it, because it
+       only wants the MusicBrainz half. */
     if (!skipQuickRefresh) {
-      Object.assign(progress, { phase: 'refresh', done: 0, total: 0 });
-      try {
-        const quick = await refreshLibraryState(
-          (m) => {
-            progress.current = m;
-          },
-          undefined,
-          true,
-          () => stopRequested,
-        );
-        watchlistNote = quick.watchlist?.blocked ?? quick.message;
-        quickProblem = quick.problem;
-      } catch (err) {
-        // A failure here must not stop the music scan.
-        watchlistNote = `Quick refresh failed: ${(err as Error).message}`;
-        quickProblem = plainReason(err);
-      }
-      progress.current = '';
-      checkStop();
+      quick = refreshLibraryState(
+        (m) => {
+          progress.alongside = m;
+        },
+        undefined,
+        true,
+        () => stopRequested,
+        true,
+      )
+        .then((q) => {
+          watchlistNote = q.watchlist?.blocked ?? q.message;
+          quickProblem = q.problem;
+        })
+        .catch((err: unknown) => {
+          // A failure here must not stop the music scan.
+          watchlistNote = `Quick refresh failed: ${(err as Error).message}`;
+          quickProblem = plainReason(err);
+        })
+        .finally(() => {
+          progress.alongside = '';
+        });
     }
 
     /* Phase 1: what does Plex hold ------------------------------------- */
-    // The quick refresh has already found the server; without it, find it here.
-    if (skipQuickRefresh) {
-      const relayNote = await ensurePlexUrl();
-      if (relayNote) progress.message = relayNote;
-    }
     const { plex_token: token, plex_section: section } = settings;
-    const { artists, albums } = await withPlex(async (url) => ({
-      artists: await fetchArtists(url, token, section),
-      albums: await fetchAlbums(url, token, section),
-    }));
+    const [artists, albums] = await withPlex((url) =>
+      Promise.all([fetchArtists(url, token, section), fetchAlbums(url, token, section)]),
+    );
 
     // How many albums Plex holds per artist, used for ordering and for the
     // disambiguation tie-break later on.
@@ -237,6 +248,9 @@ export async function runScan(skipQuickRefresh = false): Promise<Progress> {
       progress.done += 1;
     }
 
+    // The scan is only over once the quick half is too.
+    await quick;
+
     // The music check finished, but if either half went wrong the banner says so.
     const outcome = releaseCheckOutcome(due.length, failures);
     // Kept until a scan gets through, since the hourly refresh replaces this
@@ -265,6 +279,9 @@ export async function runScan(skipQuickRefresh = false): Promise<Progress> {
       progress.message,
     );
   } catch (err) {
+    // Whatever stopped the music half, the quick half is left to finish, or
+    // to see the Stop and save what it has, before the scan is called over.
+    await quick;
     const stopped = err instanceof Stopped;
     const message = stopped
       ? 'Scan stopped. Progress so far has been saved.'
@@ -449,6 +466,7 @@ export async function runRefresh(parts?: RefreshPart[], force = false): Promise<
     total: 0,
     current: '',
     message: 'Refreshing',
+    alongside: '',
     newReleases: 0,
     startedAt: nowIso(),
     finishedAt: null,

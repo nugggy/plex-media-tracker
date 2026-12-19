@@ -9,12 +9,33 @@ const API = 'https://musicbrainz.org/ws/2';
  * caller somewhere else.
  */
 const MIN_GAP_MS = 1100;
+
+/**
+ * The gap while MusicBrainz is turning requests away. It answers 503 when it
+ * is busy as well as when one client asks too fast, and in December 2026 it
+ * was doing so to a dozen of every hundred requests even at the normal pace,
+ * so nine artists a night went unchecked. After a 503 every caller waits
+ * longer, for a couple of minutes, rather than each retrying into the same
+ * wall.
+ */
+export const BUSY_GAP_MS = 3000;
+export const BUSY_FOR_MS = 120_000;
+let busyUntil = 0;
+
+export function currentGapMs(now: number = Date.now()): number {
+  return now < busyUntil ? BUSY_GAP_MS : MIN_GAP_MS;
+}
+
+function markBusy(): void {
+  busyUntil = Date.now() + BUSY_FOR_MS;
+}
+
 let chain: Promise<unknown> = Promise.resolve();
 let lastRequestAt = 0;
 
 function schedule<T>(job: () => Promise<T>): Promise<T> {
   const run = chain.then(async () => {
-    const wait = MIN_GAP_MS - (Date.now() - lastRequestAt);
+    const wait = currentGapMs() - (Date.now() - lastRequestAt);
     if (wait > 0) await sleep(wait);
     lastRequestAt = Date.now();
     return job();
@@ -44,6 +65,14 @@ export function unreachable(err: unknown): Error {
   return new Error(`Could not reach MusicBrainz: ${why}`, { cause: err });
 }
 
+/** Goes at one request, so five is roughly half a minute of patience before giving up. */
+const TRIES = 5;
+
+/** 3, 6, 12 then 24 seconds between goes. */
+export function retryDelayMs(tryNumber: number): number {
+  return 3000 * 2 ** tryNumber;
+}
+
 async function mbFetch<T>(path: string, params: Record<string, string>): Promise<T> {
   const url = new URL(API + path);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
@@ -57,6 +86,7 @@ async function mbFetch<T>(path: string, params: Record<string, string>): Promise
       throw unreachable(err);
     });
     if (res.status === 503 || res.status === 429) {
+      markBusy();
       throw new MusicBrainzError('rate-limited');
     }
     if (res.status === 404) {
@@ -69,7 +99,7 @@ async function mbFetch<T>(path: string, params: Record<string, string>): Promise
   };
 
   let lastError: unknown;
-  for (let tryNumber = 0; tryNumber < 3; tryNumber += 1) {
+  for (let tryNumber = 0; tryNumber < TRIES; tryNumber += 1) {
     try {
       return await schedule(attempt);
     } catch (err) {
@@ -78,8 +108,8 @@ async function mbFetch<T>(path: string, params: Record<string, string>): Promise
         err instanceof MusicBrainzError
           ? err.message === 'rate-limited'
           : true; // network and timeout errors are worth another go
-      if (!retryable) break;
-      await sleep(2000 * (tryNumber + 1));
+      if (!retryable || tryNumber === TRIES - 1) break;
+      await sleep(retryDelayMs(tryNumber));
     }
   }
   throw lastError instanceof Error

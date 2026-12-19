@@ -173,3 +173,8 @@ test('resolveThumbRedirect actually uses the predicate it is given, not the char
     'https://metadata.provider.plex.tv/b',
   );
 });
+
+test('Billboard chart artwork is allowed, and nothing else on Billboard', () => {
+  assert.equal(allowedThumbHost('https://charts-static.billboard.com/img/2026/08/jaded-180x180.jpg'), true);
+  assert.equal(allowedThumbHost('https://www.billboard.com/charts/country-airplay/'), false);
+});

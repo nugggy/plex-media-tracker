@@ -261,12 +261,16 @@ function progressBoard(onProgress?: (m: string) => void) {
  * `shouldStop` is asked before each part and inside the long walks. Whatever
  * finished before Stop was pressed is kept; a part that cannot be kept half
  * done, such as the list of episodes on the server, is left as it was.
+ *
+ * `serverFound` is for a caller that has just worked out where the server is,
+ * so the holdings part need not do it again.
  */
 export async function refreshLibraryState(
   onProgress?: (m: string) => void,
   parts: RefreshPart[] = ALL_PARTS,
   force = false,
   shouldStop: () => boolean = () => false,
+  serverFound = false,
 ): Promise<RefreshResult> {
   const want = new Set(parts);
   const settings = store.getSettings();
@@ -309,62 +313,70 @@ export async function refreshLibraryState(
         const say = board('holdings');
         // In automatic mode, work out where the server is from here before
         // anything talks to it. Manual mode keeps the saved address.
-        say('Finding your Plex server');
-        try {
-          const relayNote = await ensurePlexUrl();
-          if (relayNote) {
-            say(relayNote);
-            result.message += `${relayNote} `;
-          }
-        } catch (err) {
-          failed((err as Error).message, err);
-        }
-
-        if (stopNow()) return say(null);
-        say('Re-reading your Plex music library');
-        try {
-          if (settings.plex_section) {
-            const albums = await withPlex((url) =>
-              fetchAlbums(url, settings.plex_token, settings.plex_section),
-            );
-            store.replacePlexAlbums(albums);
-            store.refreshOwnedFlags();
-          }
-        } catch (err) {
-          failed(`Music library check failed: ${reason(err)}.`, err);
-        }
-
-        // The server id is what makes a deep link back into Plex possible.
-        try {
-          const machine = await fetchMachineId(store.getSetting('plex_url'), settings.plex_token);
-          if (machine) store.setSetting('plex_machine_id', machine);
-        } catch {
-          // Without it, links are simply not offered.
-        }
-
-        if (stopNow()) return say(null);
-        say('Checking films and shows already on the server');
-        try {
-          await withPlex(async (url) => {
-            const sections = await listVideoSections(url, settings.plex_token);
-            if (sections.length > 0) {
-              const guids = await fetchLibraryGuids(url, settings.plex_token, sections);
-              wl.replaceLibraryGuids(guids);
+        if (!serverFound) {
+          say('Finding your Plex server');
+          try {
+            const relayNote = await ensurePlexUrl();
+            if (relayNote) {
+              say(relayNote);
+              result.message += `${relayNote} `;
             }
-            const showSections = sections.filter((x) => x.type === 'show').map((x) => x.key);
-            if (showSections.length > 0) {
-              await syncLocalEpisodes(
-                url,
-                settings.plex_token,
-                showSections,
-                say,
-                stopNow,
+          } catch (err) {
+            failed((err as Error).message, err);
+          }
+        }
+
+        if (stopNow()) return say(null);
+        // The music library, the server id and the film and TV sections are
+        // separate reads of the same server, so they go side by side, each
+        // on its own line of the strip.
+        const music = async (): Promise<void> => {
+          const sayMusic = board('holdings-music');
+          sayMusic('Re-reading your Plex music library');
+          try {
+            if (settings.plex_section) {
+              const albums = await withPlex((url) =>
+                fetchAlbums(url, settings.plex_token, settings.plex_section),
               );
+              store.replacePlexAlbums(albums);
+              store.refreshOwnedFlags();
             }
-          });
-        } catch (err) {
-          failed(`Film and TV check failed: ${reason(err)}.`, err);
-        }
+          } catch (err) {
+            failed(`Music library check failed: ${reason(err)}.`, err);
+          }
+          sayMusic(null);
+        };
+        // The server id is what makes a deep link back into Plex possible.
+        const machine = async (): Promise<void> => {
+          try {
+            const id = await fetchMachineId(store.getSetting('plex_url'), settings.plex_token);
+            if (id) store.setSetting('plex_machine_id', id);
+          } catch {
+            // Without it, links are simply not offered.
+          }
+        };
+        const video = async (): Promise<void> => {
+          say('Checking films and shows already on the server');
+          try {
+            await withPlex(async (url) => {
+              const sections = await listVideoSections(url, settings.plex_token);
+              const showSections = sections.filter((x) => x.type === 'show').map((x) => x.key);
+              await Promise.all([
+                sections.length > 0
+                  ? fetchLibraryGuids(url, settings.plex_token, sections).then((guids) =>
+                      wl.replaceLibraryGuids(guids),
+                    )
+                  : null,
+                showSections.length > 0
+                  ? syncLocalEpisodes(url, settings.plex_token, showSections, say, stopNow)
+                  : null,
+              ]);
+            });
+          } catch (err) {
+            failed(`Film and TV check failed: ${reason(err)}.`, err);
+          }
+        };
+        await Promise.all([music(), machine(), video()]);
         say(null);
       },
       async watchlist() {

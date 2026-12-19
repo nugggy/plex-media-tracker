@@ -233,11 +233,12 @@ export interface FetchResult {
 const job = createJob();
 export const lyricsProgress = (): JobProgress => job.progress();
 
-export function beginLyricsJob(message: string): void {
-  job.begin(message, 'A lyrics job is already running.');
+/** Finding and saving take very different times, so each is timed on its own. */
+export function beginLyricsJob(message: string, as: 'lyrics-find' | 'lyrics-save'): void {
+  job.begin(message, 'A lyrics job is already running.', as);
 }
-export function lyricsJobMessage(message: string): void {
-  job.say(message);
+export function lyricsJobMessage(message: string, done?: number, total?: number): void {
+  job.say(message, done, total);
 }
 export function endLyricsJob(message: string, ok: boolean): void {
   job.end(message, ok);
@@ -253,13 +254,13 @@ function sleep(ms: number): Promise<void> {
  * time. One deliberate press does one run; nothing here is automatic.
  */
 export async function fetchLyrics(tracks: Track[]): Promise<FetchResult> {
-  beginLyricsJob('Finding lyrics');
+  beginLyricsJob('Finding lyrics', 'lyrics-find');
   const result: FetchResult = { found: 0, instrumental: 0, missed: 0, failed: 0, message: '' };
   try {
     const todo = trackStates(tracks).filter((t) => t.state === 'missing');
     for (let i = 0; i < todo.length; i += 1) {
       const track = todo[i]!;
-      lyricsJobMessage(`Lyrics, ${i + 1} of ${todo.length}: ${track.title}`);
+      lyricsJobMessage(`Lyrics, ${i + 1} of ${todo.length}: ${track.title}`, i, todo.length);
       try {
         const lyric = await lookupLyric(track);
         if (lyric) {

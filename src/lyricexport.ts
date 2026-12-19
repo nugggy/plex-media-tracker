@@ -58,7 +58,7 @@ export async function exportLyrics(keys: string[], disk: LyricDisk = realDisk): 
     message: '',
     ok: true,
   };
-  beginLyricsJob('Looking up where your songs are kept');
+  beginLyricsJob('Looking up where your songs are kept', 'lyrics-save');
   try {
     if (!disk.canWrite) throw new Error('Saving lyrics to Plex works from the desktop app only.');
 
@@ -75,7 +75,7 @@ export async function exportLyrics(keys: string[], disk: LyricDisk = realDisk): 
     const albums = new Set<string>();
     for (let i = 0; i < lyrics.length; i += 1) {
       const lyric = lyrics[i]!;
-      lyricsJobMessage(`Saving lyrics, ${i + 1} of ${lyrics.length}: ${lyric.title}`);
+      lyricsJobMessage(`Saving lyrics, ${i + 1} of ${lyrics.length}: ${lyric.title}`, i, lyrics.length);
       const track = files.get(lyric.rating_key);
       if (track?.covered) {
         result.inPlex += 1;
@@ -116,7 +116,7 @@ export async function exportLyrics(keys: string[], disk: LyricDisk = realDisk): 
     let n = 0;
     for (const album of albums) {
       n += 1;
-      lyricsJobMessage(`Asking Plex to re-read the albums, ${n} of ${albums.size}`);
+      lyricsJobMessage(`Asking Plex to re-read the albums, ${n} of ${albums.size}`, n, albums.size);
       try {
         await withPlex((base) => refreshMetadata(base, token, album));
       } catch (err) {

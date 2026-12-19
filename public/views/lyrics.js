@@ -5,6 +5,7 @@
 import { plural, lyricCounts, visibleLyricTracks } from '../feed.js';
 import { $, $$, banner, el } from '../lib/dom.js';
 import { api, latest, poller, post } from '../lib/api.js';
+import { renderJobProgress } from '../lib/progress.js';
 import { state } from '../lib/state.js';
 import { ARM_MS } from '../components.js';
 
@@ -409,14 +410,20 @@ $('#ly-save').addEventListener('click', async (e) => {
   }
 });
 
+/** Kept between polls for the time-left estimate. */
+const lyClock = {};
+
 async function pollLyrics() {
   try {
-    const { running, message, ok } = await api('/api/lyrics/progress');
+    const p = await api('/api/lyrics/progress');
+    const { running, message, ok } = p;
     state.lyrics.jobRunning = running;
     $('#ly-fetch').textContent = running ? 'Working…' : 'Find lyrics';
     if (running) $('#ly-fetch').disabled = true;
     if (!running) $('#ly-save').textContent = 'Save to Plex';
-    if (message) banner(message, running ? 'info' : ok ? 'ok' : undefined);
+    renderJobProgress($('#ly-progress'), p, lyClock);
+    // The strip carries the running detail; the banner only reports the end.
+    if (!running && message) banner(message, ok ? 'ok' : undefined);
     if (!running) {
       loadLyricTracks();
       loadLyricSummary();
@@ -426,6 +433,7 @@ async function pollLyrics() {
     state.lyrics.jobRunning = false;
     $('#ly-fetch').textContent = 'Find lyrics';
     $('#ly-fetch').disabled = false;
+    renderJobProgress($('#ly-progress'), null, lyClock);
     return false;
   }
 }

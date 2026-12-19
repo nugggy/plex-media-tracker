@@ -8,6 +8,7 @@ import { refuseRequest } from './origin.ts';
 import { isConfigured } from './db.ts';
 import { maybeNightlyScan, startBackgroundSync, SYNC_CHECK_EVERY_MS } from './startup.ts';
 import { runDailyBackup } from './backup.ts';
+import { maybeAutoBuildTrending } from './trendingauto.ts';
 import { handleAuth, isOpenPath, refuseUnsigned, sessionOf, usesBearer } from './authroutes.ts';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
@@ -120,6 +121,9 @@ server.listen(PORT, HOST, () => {
   setInterval(() => {
     runDailyBackup();
     if (AUTH_REQUIRED && maybeNightlyScan()) return;
+    // The NAS keeps the daily country top 40 current whatever the start-up
+    // sync setting says, since nothing else would prompt it.
+    if (AUTH_REQUIRED) maybeAutoBuildTrending();
     startBackgroundSync();
   }, SYNC_CHECK_EVERY_MS).unref();
 });

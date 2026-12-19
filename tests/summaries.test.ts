@@ -74,7 +74,7 @@ test('trending says whether the charts are stale and whether one is building', a
   assert.equal(body.stale, true);
   // Plex is not set up here, so nothing was started automatically.
   assert.equal(body.building, false);
-  assert.deepEqual(body.built_at, { movie: null, show: null, album: null });
+  assert.deepEqual(body.built_at, { movie: null, show: null, album: null, song: null });
 });
 
 /* ----------------------------------------------------- partial settings */

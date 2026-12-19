@@ -245,6 +245,66 @@ code {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+#progress-alongside {
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A build's own strip, inside its panel rather than across the top. */
+.progress-inline {
+  padding: 12px 14px;
+  margin: 0 0 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+}
+.progress-inline .progress-eta {
+  margin-top: 6px;
+  color: var(--text);
+}
+.progress-inline .progress-current {
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The loading bar: a thin line across the very top, with what is loading and
+   roughly how long is left in a small tag under its right-hand end. */
+.loadbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  pointer-events: none;
+}
+.loadbar-track {
+  height: 3px;
+  background: var(--well);
+}
+.loadbar-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+.loadbar-text {
+  position: absolute;
+  top: calc(6px + env(safe-area-inset-top, 0px));
+  right: 12px;
+  max-width: calc(100% - 24px);
+  padding: 4px 10px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .banner {
   margin: 0;

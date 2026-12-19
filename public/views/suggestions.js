@@ -5,6 +5,7 @@
 import { fold, plural, filterSuggestionYears, dropFollowed } from '../feed.js';
 import { $, banner, el } from '../lib/dom.js';
 import { api, poller, post } from '../lib/api.js';
+import { renderJobProgress } from '../lib/progress.js';
 import { state } from '../lib/state.js';
 import {
   addToWatchlistButton,
@@ -62,7 +63,7 @@ function renderSuggestions() {
           ? f.previousYears
             ? 'Try a different search.'
             : 'Nothing here is from this year onwards. Tick Include previous years to see the rest, or build again to pull in newer titles.'
-          : 'Press Build suggestions. It takes a couple of minutes, mostly waiting on ListenBrainz.',
+          : 'Press Build suggestions. The first build takes a few minutes, mostly waiting on MusicBrainz for artist pictures.',
       ),
     );
     return;
@@ -193,17 +194,24 @@ $('#suggest-btn').addEventListener('click', async (e) => {
   }
 });
 
+/** Kept between polls for the time-left estimate. */
+const sgClock = {};
+
 async function pollSuggestions() {
   try {
-    const { running, message } = await api('/api/suggestions/progress');
+    const p = await api('/api/suggestions/progress');
+    const { running, message, ok } = p;
     $('#suggest-btn').disabled = running;
     $('#suggest-btn').textContent = running ? 'Building…' : 'Build suggestions';
-    if (message) banner(message, running ? 'info' : 'ok');
+    renderJobProgress($('#sg-progress'), p, sgClock);
+    // The strip carries the running detail; the banner only reports the end.
+    if (!running && message) banner(message, ok === false ? undefined : 'ok');
     if (!running) loadSuggestions();
     return running;
   } catch {
     $('#suggest-btn').disabled = false;
     $('#suggest-btn').textContent = 'Build suggestions';
+    renderJobProgress($('#sg-progress'), null, sgClock);
     return false;
   }
 }

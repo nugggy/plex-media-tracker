@@ -1,6 +1,16 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { normaliseDate, datePrecision, searchArtist, browseReleaseGroups, unreachable } from '../src/musicbrainz.ts';
+import {
+  normaliseDate,
+  datePrecision,
+  searchArtist,
+  browseReleaseGroups,
+  unreachable,
+  currentGapMs,
+  retryDelayMs,
+  BUSY_GAP_MS,
+  BUSY_FOR_MS,
+} from '../src/musicbrainz.ts';
 
 /* ------------------------------------------------------------- dates */
 
@@ -95,10 +105,25 @@ test('a 429 is treated the same way', async () => {
   assert.equal(calls.length, 3);
 });
 
-test('three refusals in a row give up with the rate-limit error', async () => {
-  reset([503, 503, 503]);
+test('five refusals in a row give up with the rate-limit error', async () => {
+  reset([503, 503, 503, 503, 503]);
   await assert.rejects(settle(searchArtist('Never')), /rate-limited/);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 5);
+});
+
+test('after a refusal every request waits longer, for a while', async () => {
+  reset([503]);
+  await settle(searchArtist('Busy'));
+  calls.length = 0;
+  await settle(Promise.all([searchArtist('One'), searchArtist('Two')]));
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1]! - calls[0]! >= BUSY_GAP_MS, `gap ${calls[1]! - calls[0]!}`);
+  // Once the busy spell is over the normal pace comes back.
+  assert.equal(currentGapMs(Date.now() + BUSY_FOR_MS + 1), 1100);
+});
+
+test('the waits between goes double', () => {
+  assert.deepEqual([0, 1, 2, 3].map(retryDelayMs), [3000, 6000, 12000, 24000]);
 });
 
 test('a 404 is an answer, not something to retry', async () => {
@@ -107,7 +132,7 @@ test('a 404 is an answer, not something to retry', async () => {
   assert.equal(calls.length, 1);
 });
 
-test('a failed connection says why, and is still tried three times', async () => {
+test('a failed connection says why, and is still tried five times', async () => {
   const real = globalThis.fetch;
   let tries = 0;
   globalThis.fetch = (async () => {
@@ -121,7 +146,7 @@ test('a failed connection says why, and is still tried three times', async () =>
       settle(browseReleaseGroups('mbid')),
       /^Error: Could not reach MusicBrainz: getaddrinfo ENOTFOUND musicbrainz\.org$/,
     );
-    assert.equal(tries, 3);
+    assert.equal(tries, 5);
   } finally {
     globalThis.fetch = real;
   }

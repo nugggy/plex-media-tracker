@@ -1,7 +1,9 @@
 /**
  * What is popular right now, as opposed to what is coming for things already
- * followed. Films and television come from TMDB weekly trending; country music
- * comes from the Apple iTunes RSS chart, which needs no API key.
+ * followed. Films and television come from TMDB weekly trending; country
+ * albums come from the Apple iTunes RSS chart, which needs no API key; the
+ * country top 40 comes from Billboard's Country Airplay chart, which is what
+ * mainstream US country radio is playing.
  *
  * The design and the sources that were rejected are written up in
  * docs/specs/2026-09-19-trending-design.md.
@@ -13,8 +15,16 @@ import { normaliseArtistName, normaliseTitleForOwnership } from './matching.ts';
 import { searchArtist } from './musicbrainz.ts';
 import { trendingFromTmdb } from './tmdb.ts';
 import { findDiscoverMatch } from './search.ts';
+import { progressBoard, type Say } from './jobs.ts';
+import { mapLimit } from './pool.ts';
 
-export type TrendingKind = 'movie' | 'show' | 'album';
+/**
+ * 'song' rather than 'single': rows of kind 'single' are deleted on every
+ * start, left over from when the singles chart was dropped.
+ */
+export type TrendingKind = 'movie' | 'show' | 'album' | 'song';
+
+export const ALL_TRENDING_KINDS: TrendingKind[] = ['movie', 'show', 'album', 'song'];
 
 export interface ChartRow {
   kind: TrendingKind;
@@ -57,6 +67,105 @@ function largestImage(images: { label?: string; attributes?: { height?: string }
   }
 
   return largestHeight > 0 ? largest.label ?? null : images[images.length - 1]?.label ?? null;
+}
+
+/* ------------------------------------------------------------ Billboard */
+
+/** Mainstream US country radio. Published weekly, read daily so a new week shows the day it lands. */
+export const BILLBOARD_COUNTRY = 'https://www.billboard.com/charts/country-airplay/';
+
+/** How many places the top 40 keeps. Country Airplay runs to 60. */
+export const COUNTRY_TOP = 40;
+
+/** Billboard's artwork host, the only one its chart rows use. */
+export const BILLBOARD_ART_HOST = 'charts-static.billboard.com';
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&#0*39;|&#x0*27;|&apos;/gi, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, '&');
+}
+
+/** Tags stripped, entities decoded and space collapsed. */
+function plainText(html: string): string {
+  return decodeEntities(html.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The chart page as rows. Billboard has no feed, so this reads the page the
+ * way a person would: each entry sits in a row container, its title in an h3
+ * and its artists in the span straight after. Rank is the order on the page.
+ * Artwork is lazy-loaded, so the real address can be in data-lazy-src with a
+ * placeholder in src; only an address on Billboard's own artwork host is kept.
+ * A page whose layout has changed yields no rows rather than wrong ones, and
+ * the build then reports the chart as not refreshed.
+ */
+export function parseBillboardChart(html: string, limit = COUNTRY_TOP): ChartRow[] {
+  const out: ChartRow[] = [];
+  const blocks = html.split('o-chart-results-list-row-container').slice(1);
+  for (const block of blocks) {
+    if (out.length >= limit) break;
+    const heading = block.match(/<h3\b[^>]*id="title-of-a-story"[^>]*>([\s\S]*?)<\/h3>\s*<span\b[^>]*>([\s\S]*?)<\/span>/);
+    if (!heading) continue;
+    const title = plainText(heading[1]!);
+    const artist = plainText(heading[2]!);
+    if (!title) continue;
+    const art = [...block.matchAll(/(?:data-lazy-src|src)="(https:\/\/charts-static\.billboard\.com\/[^"]+)"/g)][0];
+    const rank = out.length + 1;
+    out.push({
+      kind: 'song',
+      id: `${normaliseArtistName(title)}|${normaliseArtistName(artist)}`,
+      rank,
+      title,
+      subtitle: artist,
+      release_date: null,
+      thumb: art ? art[1]! : null,
+      link: `${BILLBOARD_COUNTRY}?rank=${rank}`,
+    });
+  }
+  return out;
+}
+
+export async function trendingFromBillboard(): Promise<ChartRow[]> {
+  const res = await fetch(BILLBOARD_COUNTRY, {
+    headers: { Accept: 'text/html', 'User-Agent': 'Mozilla/5.0 (compatible; PlexMediaTracker)' },
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`Billboard returned HTTP ${res.status}`);
+  const rows = parseBillboardChart(await res.text());
+  if (rows.length === 0) throw new Error('Billboard\'s chart page could not be read');
+  return rows;
+}
+
+/**
+ * The artist to watch for a chart song. A duet or a feature names several,
+ * and the one to follow is the first, whose record it is. The chart gives
+ * names only, so the split is on the joiners Billboard uses.
+ */
+export function leadArtist(credit: string): string {
+  return credit.split(/\s+(?:&|and|x|with|featuring|feat\.?|ft\.?|duet with)\s+|,\s*/i)[0]!.trim();
+}
+
+/**
+ * Who to try, in order, for a chart song's artist: the whole credit first,
+ * since a duo such as Brooks & Dunn is one act, then the lead artist.
+ */
+export function songArtists(credit: string): string[] {
+  const lead = leadArtist(credit);
+  return lead && lead !== credit ? [credit, lead] : [credit];
+}
+
+/** The first of several names MusicBrainz can place, or null when it places none. */
+async function firstResolved(names: string[]): Promise<string | null> {
+  for (const name of names) {
+    const mbid = await resolveArtist(name);
+    if (mbid) return mbid;
+  }
+  return null;
 }
 
 export function parseAppleChart(raw: unknown, kind: 'album' = 'album'): ChartRow[] {
@@ -303,6 +412,7 @@ export function builtAt(): Record<TrendingKind, string | null> {
     movie: null,
     show: null,
     album: null,
+    song: null,
   };
   for (const r of rows) out[r.kind] = r.at;
   return out;
@@ -395,6 +505,8 @@ export function listTrending(): TrendingRow[] {
       r.kind === 'movie' || r.kind === 'show'
         ? r.rating_key !== null && watchlisted.has(r.rating_key as string)
         : r.mbid !== null && watchedArtists.has(r.mbid as string),
+    // A song is never marked as held: the library is read album by album, and
+    // a single's title rarely matches the album it later lands on.
     // Same branch-on-kind reasoning as tracked. Films and shows carry a Plex
     // GUID once resolved; music never does, because Apple's chart has no Plex
     // identifier at all. Music ownership is checked instead through the
@@ -403,7 +515,9 @@ export function listTrending(): TrendingRow[] {
     in_library:
       r.kind === 'movie' || r.kind === 'show'
         ? r.guid !== null && held.has(r.guid as string)
-        : albumInLibrary(
+        : r.kind === 'song'
+          ? false
+          : albumInLibrary(
             String(r.title),
             r.mbid !== null ? libraryArtists.get(r.mbid as string) ?? null : null,
           ),
@@ -413,13 +527,6 @@ export function listTrending(): TrendingRow[] {
 
 /* ----------------------------------------------------------------- build */
 
-/**
- * Assembles all three charts into one table: TMDB films and shows, then the
- * Apple country albums chart. Each chart is fetched and resolved inside its
- * own try/catch so one failing service (TMDB down, Apple unreachable) cannot
- * empty the other charts; the failure is recorded in `notes` and reported in
- * the returned message instead.
- */
 /** Joins labels the way a sentence would, not a comma-separated dump. */
 function englishList(items: string[]): string {
   if (items.length <= 1) return items[0] ?? '';
@@ -427,11 +534,29 @@ function englishList(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+/** Discover lookups in flight at once while matching a TMDB chart. */
+const MATCH_WORKERS = 4;
+
+/**
+ * Builds the charts named in `kinds`, all of them by default, into one table:
+ * TMDB films and shows, the Apple country albums chart and the Billboard
+ * country top 40. Each chart is fetched and resolved inside its own try/catch
+ * so one failing service (TMDB down, Billboard unreachable) cannot empty the
+ * others; the failure is recorded in `notes` and reported in the returned
+ * message instead.
+ *
+ * The sources are separate services, so the charts are built side by side,
+ * each on its own line of the progress board. MusicBrainz, which the two
+ * music charts lean on, still takes one request a second through its queue.
+ */
 export async function buildTrending(
-  onProgress?: (m: string) => void,
+  onProgress: Say = () => {},
+  kinds: TrendingKind[] = ALL_TRENDING_KINDS,
 ): Promise<{ count: number; message: string }> {
   const key = getSetting('tmdb_api_key').trim();
   const token = getSetting('plex_token');
+  const want = new Set(kinds);
+  const board = progressBoard(onProgress);
   const notes: string[] = [];
   const rows: TrendingRow[] = [];
   // Only a kind that actually rebuilt this run gets deleted and replaced, so
@@ -445,97 +570,119 @@ export async function buildTrending(
 
   // Films and shows. Without a TMDB key these two lists are simply absent, and
   // the tab says so rather than showing an empty chip.
-  if (key) {
-    for (const kind of ['movie', 'show'] as const) {
-      onProgress?.(`Trending ${kind === 'movie' ? 'films' : 'shows'}`);
-      // Built locally rather than pushed straight into `rows`: `discoverSearch`
-      // (inside findDiscoverMatch) can throw partway through this loop, and a
-      // partial row set must never reach `rows` on its own, since `rows` and
-      // `succeeded` are merged together below and have to stay in lockstep.
-      const built: TrendingRow[] = [];
-      try {
-        const chart = await trendingFromTmdb(kind, key);
-        for (let i = 0; i < chart.length; i += 1) {
-          const row = chart[i]!;
-          onProgress?.(`Matching ${kind} ${i + 1} of ${chart.length}: ${row.title}`);
-          const year = row.release_date ? Number(row.release_date.slice(0, 4)) : null;
-          // Kind is passed through so a trending film can never resolve to a
-          // show of the same name, or vice versa.
-          //
-          // This lookup gets its own try/catch, separate from the chart-level
-          // one below. discoverSearch throws on any non-ok Plex response, and
-          // without this, one bad reply to one row would abort the entire
-          // TMDB chart, while having no Plex token at all builds the chart
-          // fine with no Add buttons. Those are the same user-facing outcome
-          // (Plex can't be asked) and must degrade the same way: this row is
-          // simply left unresolved, matching the spec's rule that a row whose
-          // artist (or, here, title) cannot be resolved still appears.
-          let match: { ratingKey: string; guid: string } | null = null;
-          if (token) {
-            try {
-              match = await findDiscoverMatch(row.title, year, token, kind);
-            } catch {
-              match = null;
-            }
+  const videoChart = async (kind: 'movie' | 'show'): Promise<void> => {
+    const say = board(kind);
+    say(`Trending ${kind === 'movie' ? 'films' : 'shows'}`);
+    // Built locally rather than pushed straight into `rows`: `discoverSearch`
+    // (inside findDiscoverMatch) can throw partway through this loop, and a
+    // partial row set must never reach `rows` on its own, since `rows` and
+    // `succeeded` are merged together below and have to stay in lockstep.
+    const built: TrendingRow[] = [];
+    try {
+      const chart = await trendingFromTmdb(kind, key);
+      let matched = 0;
+      await mapLimit(chart, MATCH_WORKERS, async (row) => {
+        const year = row.release_date ? Number(row.release_date.slice(0, 4)) : null;
+        // Kind is passed through so a trending film can never resolve to a
+        // show of the same name, or vice versa.
+        //
+        // This lookup gets its own try/catch, separate from the chart-level
+        // one below. discoverSearch throws on any non-ok Plex response, and
+        // without this, one bad reply to one row would abort the entire
+        // TMDB chart, while having no Plex token at all builds the chart
+        // fine with no Add buttons. Those are the same user-facing outcome
+        // (Plex can't be asked) and must degrade the same way: this row is
+        // simply left unresolved, matching the spec's rule that a row whose
+        // artist (or, here, title) cannot be resolved still appears.
+        let match: { ratingKey: string; guid: string } | null = null;
+        if (token) {
+          try {
+            match = await findDiscoverMatch(row.title, year, token, kind);
+          } catch {
+            match = null;
           }
-          built.push({
-            ...row,
-            rating_key: match?.ratingKey ?? null,
-            guid: match?.guid ?? null,
-            mbid: null,
-            tracked: false,
-            in_library: false,
-          });
         }
-        // The only point where a chart's rows and its kind become visible to
-        // saveTrending, and they move together: a throw above skips both, so
-        // this kind's old rows are neither deleted nor overwritten by a
-        // fragment of the new chart.
-        rows.push(...built);
-        succeeded.push(kind);
-      } catch (err) {
-        // trendingFromTmdb throws on any failed page rather than returning a
-        // short chart, so catching here is the only error handling this
-        // chart needs: the failure is noted and the other two charts still
-        // build.
-        notes.push(`${kind}: ${(err as Error).message}`);
-        stale.push(kind === 'movie' ? 'films' : 'shows');
-      }
-    }
-  } else {
-    notes.push('no TMDB key, so films and shows were skipped');
-    stale.push('films', 'shows');
-  }
-
-  // Country albums. No key needed. Same reasoning as the film and show loop
-  // above: build locally and only merge into `rows` once the whole chart has
-  // resolved, so `rows` and `succeeded` cannot drift apart if resolveArtist
-  // or the fetch throws.
-  onProgress?.('Trending country albums');
-  const built: TrendingRow[] = [];
-  try {
-    const chart = await trendingFromApple();
-    for (let i = 0; i < chart.length; i += 1) {
-      const row = chart[i]!;
-      // Named per artist rather than just a counter: MusicBrainz allows one
-      // lookup a second, so a full chart of uncached artists is over a
-      // minute of otherwise silent waiting.
-      onProgress?.(`Matching artist ${i + 1} of ${chart.length}: ${row.subtitle}`);
-      built.push({
-        ...row,
-        rating_key: null,
-        guid: null,
-        mbid: await resolveArtist(row.subtitle),
-        tracked: false,
-        in_library: false,
+        built.push({
+          ...row,
+          rating_key: match?.ratingKey ?? null,
+          guid: match?.guid ?? null,
+          mbid: null,
+          tracked: false,
+          in_library: false,
+        });
+        matched += 1;
+        const label = kind === 'movie' ? 'Matching films' : 'Matching shows';
+        say(`${label}, ${matched} of ${chart.length}: ${row.title}`, matched, chart.length);
       });
+      // The only point where a chart's rows and its kind become visible to
+      // saveTrending, and they move together: a throw above skips both, so
+      // this kind's old rows are neither deleted nor overwritten by a
+      // fragment of the new chart.
+      rows.push(...built);
+      succeeded.push(kind);
+    } catch (err) {
+      // trendingFromTmdb throws on any failed page rather than returning a
+      // short chart, so catching here is the only error handling this
+      // chart needs: the failure is noted and the other two charts still
+      // build.
+      notes.push(`${kind}: ${(err as Error).message}`);
+      stale.push(kind === 'movie' ? 'films' : 'shows');
     }
-    rows.push(...built);
-    succeeded.push('album');
-  } catch (err) {
-    notes.push(`country albums: ${(err as Error).message}`);
-    stale.push('country albums');
+    say.clear();
+  };
+
+  // The two country charts. No key needed. Same reasoning as the films and
+  // shows above: build locally and only merge into `rows` once the whole
+  // chart has resolved, so `rows` and `succeeded` cannot drift apart.
+  const musicChart = async (
+    kind: 'album' | 'song',
+    label: string,
+    fetchChart: () => Promise<ChartRow[]>,
+    artistsOf: (credit: string) => string[],
+  ): Promise<void> => {
+    const say = board(kind);
+    say(`Trending ${label}`);
+    const built: TrendingRow[] = [];
+    try {
+      const chart = await fetchChart();
+      for (let i = 0; i < chart.length; i += 1) {
+        const row = chart[i]!;
+        // Named per artist rather than just a counter: MusicBrainz allows one
+        // lookup a second, so a full chart of uncached artists is over a
+        // minute of otherwise silent waiting.
+        say(`Matching ${label}, ${i + 1} of ${chart.length}: ${row.subtitle}`, i, chart.length);
+        built.push({
+          ...row,
+          rating_key: null,
+          guid: null,
+          mbid: await firstResolved(artistsOf(row.subtitle)),
+          tracked: false,
+          in_library: false,
+        });
+      }
+      rows.push(...built);
+      succeeded.push(kind);
+    } catch (err) {
+      notes.push(`${label}: ${(err as Error).message}`);
+      stale.push(label);
+    }
+    say.clear();
+  };
+
+  const parts: Promise<void>[] = [];
+  if (want.has('movie') || want.has('show')) {
+    if (key) {
+      if (want.has('movie')) parts.push(videoChart('movie'));
+      if (want.has('show')) parts.push(videoChart('show'));
+    } else {
+      notes.push('no TMDB key, so films and shows were skipped');
+      if (want.has('movie')) stale.push('films');
+      if (want.has('show')) stale.push('shows');
+    }
   }
+  if (want.has('album')) parts.push(musicChart('album', 'country albums', trendingFromApple, (a) => [a]));
+  if (want.has('song')) parts.push(musicChart('song', 'country top 40', trendingFromBillboard, songArtists));
+  await Promise.all(parts);
 
   saveTrending(rows, succeeded);
 

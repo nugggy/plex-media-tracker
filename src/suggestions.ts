@@ -23,6 +23,8 @@ import * as store from './db.ts';
 import { nowIso, today } from './dates.ts';
 import { normaliseArtistName } from './matching.ts';
 import { getArtistInfo } from './artistinfo.ts';
+import { progressBoard, type Say } from './jobs.ts';
+import { mapLimit } from './pool.ts';
 
 /** TMDB serves posters off its own image host, which the thumb proxy allows. */
 const TMDB_IMAGE = 'https://image.tmdb.org/t/p/w342';
@@ -35,6 +37,19 @@ const LB_SIMILAR =
 const MUSIC_SEEDS = 40;
 const VIDEO_SEEDS = 40;
 const LB_GAP_MS = 1100;
+/** ListenBrainz requests in flight at once, each still keeping its own gap. */
+const LB_WORKERS = 2;
+/**
+ * TMDB and plex.tv lookups in flight at once. Both are comfortable well above
+ * this; it is kept low so a build never looks like a burst to either.
+ */
+const LOOKUP_WORKERS = 4;
+/**
+ * Artist details in flight at once. MusicBrainz still answers one a second
+ * through its own queue, but the Wikidata photo lookup that follows each one
+ * no longer holds up the next artist.
+ */
+const DETAIL_WORKERS = 3;
 
 /**
  * How often the artist detail pass writes what it has found so far. Ten is
@@ -129,9 +144,7 @@ async function similarArtists(mbid: string): Promise<LbArtist[]> {
   }
 }
 
-async function buildMusicSuggestions(
-  onProgress?: (m: string) => void,
-): Promise<Suggestion[]> {
+async function buildMusicSuggestions(onProgress?: Say): Promise<Suggestion[]> {
   const owned = store.allArtists().filter((a) => a.muted === 0 && a.mbid);
   const ownedMbids = new Set(owned.map((a) => a.mbid!));
   const ownedNames = new Set(owned.map((a) => normaliseArtistName(a.name)));
@@ -142,10 +155,20 @@ async function buildMusicSuggestions(
 
   const tally = new Map<string, Suggestion>();
 
+  let asked = 0;
+  const answers = await mapLimit(seeds, LB_WORKERS, async (seed) => {
+    const similar = await similarArtists(seed.mbid!);
+    asked += 1;
+    onProgress?.(`Music suggestions, ${asked} of ${seeds.length}: ${seed.name}`, asked, seeds.length);
+    await sleep(LB_GAP_MS);
+    return similar;
+  });
+
+  // Tallied in seed order, as before, so a build ranks the same however the
+  // answers happened to arrive.
   for (let i = 0; i < seeds.length; i += 1) {
     const seed = seeds[i]!;
-    onProgress?.(`Music suggestions, ${i + 1} of ${seeds.length}: ${seed.name}`);
-    const similar = await similarArtists(seed.mbid!);
+    const similar = answers[i]!;
 
     for (const candidate of similar.slice(0, 25)) {
       if (!candidate.artist_mbid || !candidate.name) continue;
@@ -173,7 +196,6 @@ async function buildMusicSuggestions(
         });
       }
     }
-    await sleep(LB_GAP_MS);
   }
 
   // Something suggested by several of your artists is a better bet than one
@@ -204,17 +226,18 @@ async function buildMusicSuggestions(
  */
 async function addArtistDetail(
   rows: Suggestion[],
-  onProgress?: (m: string) => void,
+  onProgress?: Say,
   flush?: () => void,
 ): Promise<void> {
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]!;
-    onProgress?.(`Artist details, ${i + 1} of ${rows.length}: ${row.title}`);
+  let done = 0;
+  await mapLimit(rows, DETAIL_WORKERS, async (row) => {
     const info = await getArtistInfo(row.id);
     row.thumb = info.thumb;
     row.overview = info.blurb;
-    if (flush && (i + 1) % DETAIL_FLUSH_EVERY === 0) flush();
-  }
+    done += 1;
+    onProgress?.(`Artist details, ${done} of ${rows.length}: ${row.title}`, done, rows.length);
+    if (flush && done % DETAIL_FLUSH_EVERY === 0) flush();
+  });
   flush?.();
 }
 
@@ -234,9 +257,7 @@ interface PlexItem {
  * watchlist already carries a TMDB id for every film it has dated, so those
  * become the seeds at no extra lookup cost.
  */
-async function buildVideoSuggestions(
-  onProgress?: (m: string) => void,
-): Promise<Suggestion[]> {
+async function buildVideoSuggestions(onProgress?: Say): Promise<Suggestion[]> {
   const key = store.getSetting('tmdb_api_key').trim();
   if (!key) return [];
 
@@ -260,48 +281,74 @@ async function buildVideoSuggestions(
   const chosen = pickSpread(seeds, VIDEO_SEEDS);
   const tally = new Map<string, Suggestion>();
 
-  for (let i = 0; i < chosen.length; i += 1) {
-    const seed = chosen[i]!;
-    onProgress?.(`Film suggestions, ${i + 1} of ${chosen.length}: ${seed.title}`);
+  let asked = 0;
+  const answers = await mapLimit(chosen, LOOKUP_WORKERS, async (seed) => {
     try {
       const res = await fetch(
         `https://api.themoviedb.org/3/movie/${seed.tmdb_id}/recommendations?api_key=${key}`,
         { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) },
       );
-      if (!res.ok) continue;
-      const data = (await res.json()) as { results?: TmdbMovieResult[] };
-
-      for (const raw of (data.results ?? []).slice(0, 10)) {
-        const candidate = movieCandidate(raw, seed.title);
-        if (!candidate) continue;
-        const existing = tally.get(candidate.id);
-        if (existing) {
-          existing.score += 1;
-          if (existing.seeds.length < 5) existing.seeds.push(seed.title);
-        } else {
-          tally.set(candidate.id, candidate);
-        }
-      }
+      return res.ok ? ((await res.json()) as { results?: TmdbMovieResult[] }) : null;
     } catch {
       // One bad seed should not end the run.
+      return null;
+    } finally {
+      asked += 1;
+      onProgress?.(`Film suggestions, ${asked} of ${chosen.length}: ${seed.title}`, asked, chosen.length);
+    }
+  });
+
+  // Tallied in seed order, so the ranking does not depend on which answer came first.
+  for (let i = 0; i < chosen.length; i += 1) {
+    const seed = chosen[i]!;
+    for (const raw of (answers[i]?.results ?? []).slice(0, 10)) {
+      const candidate = movieCandidate(raw, seed.title);
+      if (!candidate) continue;
+      const existing = tally.get(candidate.id);
+      if (existing) {
+        existing.score += 1;
+        if (existing.seeds.length < 5) existing.seeds.push(seed.title);
+      } else {
+        tally.set(candidate.id, candidate);
+      }
     }
   }
 
   // A TMDB id is not what the watchlist wants, so each survivor is matched back
   // to Plex to get a key it can actually be added with.
   const ranked = rankRecentFirst([...tally.values()], Number(today().slice(0, 4))).slice(0, 60);
-  const out: Suggestion[] = [];
-  const token = store.getSetting('plex_token');
+  return matchOnPlex(ranked, have, 'movie', 'Matching films', onProgress);
+}
 
-  for (let i = 0; i < ranked.length; i += 1) {
+/**
+ * Matches ranked candidates to Plex a few at a time, keeping the first forty
+ * that Plex knows and you do not already have. Every candidate is asked about
+ * rather than stopping at forty, since asking side by side costs less than
+ * waiting on each in turn, and the ranking still decides who is kept.
+ */
+async function matchOnPlex(
+  ranked: Suggestion[],
+  have: Set<string>,
+  type: 'movie' | 'show',
+  label: string,
+  onProgress?: Say,
+): Promise<Suggestion[]> {
+  const token = store.getSetting('plex_token');
+  let asked = 0;
+  const matches = await mapLimit(ranked, LOOKUP_WORKERS, async (cand) => {
+    const match = await findOnPlex(cand.title, cand.year, token, type);
+    asked += 1;
+    onProgress?.(`${label}, ${asked} of ${ranked.length}: ${cand.title}`, asked, ranked.length);
+    return match;
+  });
+  const out: Suggestion[] = [];
+  for (let i = 0; i < ranked.length && out.length < 40; i += 1) {
     const cand = ranked[i]!;
-    onProgress?.(`Matching suggestion ${i + 1} of ${ranked.length}: ${cand.title}`);
-    const match = await findOnPlex(cand.title, cand.year, token);
+    const match = matches[i];
     if (!match || have.has(match.guid)) continue;
     cand.id = match.guid;
     cand.rating_key = match.ratingKey;
     out.push(cand);
-    if (out.length >= 40) break;
   }
   return out;
 }
@@ -450,9 +497,7 @@ async function showTmdbId(ratingKey: string, token: string): Promise<string | nu
 }
 
 /** Shows work like films, once each seed show has a TMDB id to ask about. */
-async function buildShowSuggestions(
-  onProgress?: (m: string) => void,
-): Promise<Suggestion[]> {
+async function buildShowSuggestions(onProgress?: Say): Promise<Suggestion[]> {
   const key = store.getSetting('tmdb_api_key').trim();
   const token = store.getSetting('plex_token');
   if (!key || !token) return [];
@@ -474,50 +519,42 @@ async function buildShowSuggestions(
   const chosen = pickSpread(shows, VIDEO_SEEDS);
   const tally = new Map<string, Suggestion>();
 
-  for (let i = 0; i < chosen.length; i += 1) {
-    const seed = chosen[i]!;
-    onProgress?.(`Show suggestions, ${i + 1} of ${chosen.length}: ${seed.title}`);
+  let asked = 0;
+  const answers = await mapLimit(chosen, LOOKUP_WORKERS, async (seed) => {
     try {
       const tmdbId = await showTmdbId(seed.rating_key, token);
-      if (!tmdbId) continue;
-
+      if (!tmdbId) return null;
       const res = await fetch(
         `https://api.themoviedb.org/3/tv/${tmdbId}/recommendations?api_key=${key}`,
         { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(20_000) },
       );
-      if (!res.ok) continue;
-      const data = (await res.json()) as { results?: TmdbTvResult[] };
-
-      for (const raw of (data.results ?? []).slice(0, 10)) {
-        const candidate = tvCandidate(raw, seed.title);
-        if (!candidate) continue;
-        const existing = tally.get(candidate.id);
-        if (existing) {
-          existing.score += 1;
-          if (existing.seeds.length < 5) existing.seeds.push(seed.title);
-        } else {
-          tally.set(candidate.id, candidate);
-        }
-      }
+      return res.ok ? ((await res.json()) as { results?: TmdbTvResult[] }) : null;
     } catch {
       // One bad seed should not end the run.
+      return null;
+    } finally {
+      asked += 1;
+      onProgress?.(`Show suggestions, ${asked} of ${chosen.length}: ${seed.title}`, asked, chosen.length);
+    }
+  });
+
+  for (let i = 0; i < chosen.length; i += 1) {
+    const seed = chosen[i]!;
+    for (const raw of (answers[i]?.results ?? []).slice(0, 10)) {
+      const candidate = tvCandidate(raw, seed.title);
+      if (!candidate) continue;
+      const existing = tally.get(candidate.id);
+      if (existing) {
+        existing.score += 1;
+        if (existing.seeds.length < 5) existing.seeds.push(seed.title);
+      } else {
+        tally.set(candidate.id, candidate);
+      }
     }
   }
 
   const ranked = rankRecentFirst([...tally.values()], Number(today().slice(0, 4))).slice(0, 60);
-  const out: Suggestion[] = [];
-
-  for (let i = 0; i < ranked.length; i += 1) {
-    const cand = ranked[i]!;
-    onProgress?.(`Matching show ${i + 1} of ${ranked.length}: ${cand.title}`);
-    const match = await findOnPlex(cand.title, cand.year, token, 'show');
-    if (!match || have.has(match.guid)) continue;
-    cand.id = match.guid;
-    cand.rating_key = match.ratingKey;
-    out.push(cand);
-    if (out.length >= 40) break;
-  }
-  return out;
+  return matchOnPlex(ranked, have, 'show', 'Matching shows', onProgress);
 }
 
 /** Finds a film or show on Plex Discover so a suggestion can be added. */
@@ -672,33 +709,48 @@ export function hideSuggestion(kind: string, id: string, hidden: boolean): void 
   );
 }
 
+/**
+ * Music leans on ListenBrainz and MusicBrainz, films and shows on TMDB and
+ * plex.tv, so the three are built side by side rather than one after another.
+ * Each reports on its own line of the progress board.
+ */
 export async function buildSuggestions(
   what: 'all' | 'music' | 'video',
-  onProgress?: (m: string) => void,
+  onProgress: Say = () => {},
 ): Promise<SuggestionRun> {
   let music = 0;
   let video = 0;
   const problems: string[] = [];
+  const board = progressBoard(onProgress);
 
-  if (what === 'all' || what === 'music') {
+  const musicPart = async (): Promise<void> => {
+    if (what !== 'all' && what !== 'music') return;
+    const say = board('music');
     try {
-      const rows = await buildMusicSuggestions(onProgress);
+      const rows = await buildMusicSuggestions(say);
       save(rows, ['artist']);
       music = rows.length;
     } catch (err) {
       problems.push(`music: ${(err as Error).message}`);
     }
-  }
-  if (what === 'all' || what === 'video') {
+    say.clear();
+  };
+  const videoPart = async (): Promise<void> => {
+    if (what !== 'all' && what !== 'video') return;
+    const sayFilms = board('films');
+    const sayShows = board('shows');
     try {
-      const films = await buildVideoSuggestions(onProgress);
-      const shows = await buildShowSuggestions(onProgress);
+      const [films, shows] = await Promise.all([
+        buildVideoSuggestions(sayFilms).finally(() => sayFilms.clear()),
+        buildShowSuggestions(sayShows).finally(() => sayShows.clear()),
+      ]);
       save([...films, ...shows], ['movie', 'show']);
       video = films.length + shows.length;
     } catch (err) {
       problems.push(`film and TV: ${(err as Error).message}`);
     }
-  }
+  };
+  await Promise.all([musicPart(), videoPart()]);
 
   return {
     music,

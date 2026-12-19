@@ -30,8 +30,13 @@ import { removeItem, restoreItem, type RefreshPart } from './watchlist.ts';
 import { isMbid } from './matching.ts';
 import { resolve as resolveYoutube, clearCache as clearYoutubeCache } from './youtube.ts';
 import { buildSuggestions, listSuggestions, hideSuggestion } from './suggestions.ts';
-import { listTrending, buildTrending, hideTrending, builtAt } from './trending.ts';
-import { trendingJob, maybeAutoBuildTrending, trendingIsStale } from './trendingauto.ts';
+import { listTrending, hideTrending, builtAt, ALL_TRENDING_KINDS } from './trending.ts';
+import {
+  trendingJob,
+  maybeAutoBuildTrending,
+  trendingIsStale,
+  startTrendingBuild,
+} from './trendingauto.ts';
 import { sydneyDate, today, shiftDate } from './dates.ts';
 import { episodeFeed, dismissEpisode } from './episodes.ts';
 import { libraryReport, deepLink } from './library.ts';
@@ -567,8 +572,7 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
   },
 
   'GET /api/suggestions/progress': async (req, res, url) => {
-    const { running, message } = suggestionsJob.progress();
-    send(res, 200, { running, message });
+    send(res, 200, suggestionsJob.progress());
   },
 
   'POST /api/suggestions/hide': async (req, res, url) => {
@@ -605,15 +609,14 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
     if (trendingJob.progress().running) return bad(res, 'Trending is already being built.');
     // Not awaited: a build takes minutes, dominated by MusicBrainz at one
     // request a second, so the page polls /api/trending/progress instead.
-    runInBackground(trendingJob, (say) => buildTrending(say));
+    startTrendingBuild(ALL_TRENDING_KINDS);
     send(res, 202, { started: true });
   },
 
   'GET /api/trending/progress': async (req, res, url) => {
     // Polled every second or so, so this must stay cheap: no database work,
     // just the job state the build above keeps updated.
-    const { running, message } = trendingJob.progress();
-    send(res, 200, { running, message });
+    send(res, 200, trendingJob.progress());
   },
 
   'POST /api/trending/hide': async (req, res, url) => {
@@ -663,9 +666,18 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
     }
   },
 
+  /**
+   * Fresh watchlists from friends, and a fresh read of your own library and
+   * watchlist alongside, since what a friend's list is marked against (In
+   * Plex, On my watchlist) is only as current as those. The library half runs
+   * in the background through the shared progress strip; when something else
+   * is already running it is skipped and the answer says so.
+   */
   'POST /api/friends/refresh': async (req, res, url) => {
     clearFriendCache();
-    send(res, 200, { ok: true });
+    const syncing = store.isConfigured() && !getProgress().running;
+    if (syncing) void runRefresh(['watchlist', 'holdings'], true);
+    send(res, 200, { ok: true, syncing });
   },
 
   /* ------------------------------------------------------------ lyrics */
@@ -902,7 +914,7 @@ export async function handleApi(
   }
 }
 
-const suggestionsJob = createJob();
+const suggestionsJob = createJob('suggestions');
 
 /** The token from a settings form, or the saved one when the form holds the mask. */
 function tokenFrom(body: Record<string, unknown>): string {
@@ -920,6 +932,8 @@ function bad(res: ServerResponse, message: string): boolean {
  * is proxied anyway so the page never talks to third parties, and the host list
  * is what stops that proxy being a way to reach anything on this network.
  *
+ * Billboard's artwork host is here for the country top 40 on the Trending tab.
+ *
  * Wikimedia is here for the artist photographs on the Suggestions tab, and it
  * takes three hosts rather than one because a photo is fetched in three hops:
  * asked for by file name at commons.wikimedia.org, redirected once within
@@ -929,7 +943,7 @@ function bad(res: ServerResponse, message: string): boolean {
  * at Wikipedia or Wikidata articles.
  */
 const THUMB_HOSTS =
-  /^(is[1-5]-ssl\.mzstatic\.com|image\.tmdb\.org|(commons|upload|thumb)\.wikimedia\.org)$/;
+  /^(is[1-5]-ssl\.mzstatic\.com|image\.tmdb\.org|charts-static\.billboard\.com|(commons|upload|thumb)\.wikimedia\.org)$/;
 
 export function allowedThumbHost(url: string): boolean {
   try {

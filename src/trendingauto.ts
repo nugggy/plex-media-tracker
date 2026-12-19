@@ -1,24 +1,34 @@
 /**
- * Keeping the Trending charts current without a button press. The charts are
- * weekly, so once the oldest is more than a week old a rebuild starts on its
- * own, when the app starts and when the Trending tab is opened.
+ * Keeping the Trending charts current without a button press. Films, shows
+ * and country albums are weekly charts, so each is rebuilt once it is more
+ * than a week old. The country top 40 is read daily, so a new week's chart
+ * shows the day Billboard publishes it. A rebuild starts on its own when the
+ * app starts, when the Trending tab is opened, and on the NAS every fifteen
+ * minutes, and it rebuilds only the charts that are due.
  *
  * Shared by the PC server and the phone: both start through startup.ts and
  * both answer the tab through api.ts, so neither needs its own copy.
  */
 import { getSetting, isConfigured, setSetting } from './db.ts';
 import { createJob } from './jobs.ts';
-import { builtAt, buildTrending, type TrendingKind } from './trending.ts';
+import { builtAt, buildTrending, ALL_TRENDING_KINDS, type TrendingKind } from './trending.ts';
 import { musicScanRunning } from './scanner.ts';
 
 /**
  * The one trending build, whoever started it. The Build button and the
  * automatic rebuild share it, so the two can never run at once.
  */
-export const trendingJob = createJob();
+export const trendingJob = createJob('trending');
 
-/** Charts are weekly, so a week is when one is out of date. */
+/** The weekly charts are out of date after a week. */
 export const TRENDING_MAX_AGE_MS = 7 * 86_400_000;
+
+/** The country top 40 is out of date after a day. */
+export const SONG_MAX_AGE_MS = 86_400_000;
+
+export function maxAgeMs(kind: TrendingKind): number {
+  return kind === 'song' ? SONG_MAX_AGE_MS : TRENDING_MAX_AGE_MS;
+}
 
 /** After an automatic build fails, this long passes before another is tried. */
 export const TRENDING_RETRY_GAP_MS = 6 * 3_600_000;
@@ -32,24 +42,33 @@ const FAILED_AT = 'trending_auto_failed_at';
  * stale forever and rebuild them on every visit to the tab.
  */
 export function buildableKinds(hasTmdbKey: boolean): TrendingKind[] {
-  return hasTmdbKey ? ['movie', 'show', 'album'] : ['album'];
+  return hasTmdbKey ? [...ALL_TRENDING_KINDS] : ALL_TRENDING_KINDS.filter((k) => k !== 'movie' && k !== 'show');
 }
 
-/** True when any chart that can be built is missing or more than a week old. */
-export function trendingStale(
-  at: Record<TrendingKind, string | null>,
+/** The charts that can be built and are missing or older than their own limit. */
+export function staleKinds(
+  at: Partial<Record<TrendingKind, string | null>>,
   hasTmdbKey: boolean,
   now: number = Date.now(),
-): boolean {
-  return buildableKinds(hasTmdbKey).some((kind) => {
+): TrendingKind[] {
+  return buildableKinds(hasTmdbKey).filter((kind) => {
     const stamp = at[kind];
     if (!stamp) return true;
     const built = Date.parse(stamp);
     if (Number.isNaN(built)) return true;
     // A build stamped in the future means the clock moved; trust nothing.
     const age = now - built;
-    return age < 0 || age > TRENDING_MAX_AGE_MS;
+    return age < 0 || age > maxAgeMs(kind);
   });
+}
+
+/** True when any chart that can be built is missing or older than its limit. */
+export function trendingStale(
+  at: Partial<Record<TrendingKind, string | null>>,
+  hasTmdbKey: boolean,
+  now: number = Date.now(),
+): boolean {
+  return staleKinds(at, hasTmdbKey, now).length > 0;
 }
 
 export interface AutoBuildInput {
@@ -98,6 +117,25 @@ export function trendingIsStale(): boolean {
 }
 
 /**
+ * Starts a build of `kinds` in the background on the shared job. Each mix of
+ * charts is timed on its own, since the daily top 40 alone takes seconds and
+ * every chart together takes minutes. Throws when a build is already running.
+ */
+export function startTrendingBuild(
+  kinds: TrendingKind[],
+  done?: (message: string) => boolean,
+): void {
+  const as = kinds.length === ALL_TRENDING_KINDS.length ? 'trending' : `trending-${[...kinds].sort().join('-')}`;
+  trendingJob.begin('Starting', 'Trending is already being built.', as);
+  void buildTrending((m, d, t) => trendingJob.say(m, d, t), kinds)
+    .then((r) => trendingJob.end(r.message, done ? done(r.message) : true))
+    .catch((e: Error) => {
+      done?.(e.message);
+      trendingJob.end(`Failed: ${e.message}`, false);
+    });
+}
+
+/**
  * Starts a rebuild in the background when the charts are out of date and
  * nothing stands in the way. Returns at once either way; true when one began.
  *
@@ -107,8 +145,9 @@ export function trendingIsStale(): boolean {
  * what would otherwise be retried on every visit to the tab.
  */
 export function maybeAutoBuildTrending(): boolean {
+  const due = staleKinds(builtAt(), hasTmdbKey());
   const go = shouldAutoBuild({
-    stale: trendingIsStale(),
+    stale: due.length > 0,
     configured: isConfigured(),
     building: trendingJob.progress().running,
     scanning: musicScanRunning(),
@@ -116,16 +155,12 @@ export function maybeAutoBuildTrending(): boolean {
   });
   if (!go) return false;
 
-  trendingJob.begin('Starting', 'Trending is already being built.');
-  void buildTrending((m) => trendingJob.say(m))
-    .then((r) => {
-      const ok = !trendingIsStale();
-      if (!ok) setSetting(FAILED_AT, new Date().toISOString());
-      trendingJob.end(r.message, ok);
-    })
-    .catch((e: Error) => {
-      setSetting(FAILED_AT, new Date().toISOString());
-      trendingJob.end(`Failed: ${e.message}`, false);
-    });
+  startTrendingBuild(due, () => {
+    // Only what was due is judged: a chart that was not asked for cannot
+    // have failed to build.
+    const ok = staleKinds(builtAt(), hasTmdbKey()).every((k) => !due.includes(k));
+    if (!ok) setSetting(FAILED_AT, new Date().toISOString());
+    return ok;
+  });
   return true;
 }

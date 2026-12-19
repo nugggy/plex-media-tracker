@@ -19,8 +19,8 @@ export const state = {
   shownFinishedAt: null,
   // The standing warning (not set up, restart needed) last shown, if any.
   standingBanner: null,
-  // The current step's start, for the time-left estimate.
-  step: null,
+  // The current step's start and count, for the time-left estimate (see lib/progress.js).
+  step: {},
   cache: { out: [], upcoming: [], dismissed: [] },
   // Which feeds have been read at least once, so a badge can count from them.
   cacheLoaded: { out: false, upcoming: false, dismissed: false },
@@ -55,7 +55,7 @@ export const state = {
   // The charts are old enough to rebuild, or a rebuild is under way.
   trendingStale: false,
   trendingBuilding: false,
-  trFilters: { q: '', kinds: new Set(['movie', 'show', 'album']), catalogue: false, held: 'all' },
+  trFilters: { q: '', kinds: new Set(['movie', 'show', 'album', 'song']), catalogue: false, held: 'all' },
   searchKinds: new Set(['movie', 'show', 'artist']),
   searchHits: [],
   searchNotes: [],

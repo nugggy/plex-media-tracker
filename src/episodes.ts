@@ -12,7 +12,7 @@
 import { db } from './db.ts';
 import * as store from './db.ts';
 import { today, daysAgo, nowIso } from './dates.ts';
-import { plexGet } from './plex.ts';
+import { pagedSection, plexGet } from './plex.ts';
 import {
   resolveAir,
   keepSettledAir,
@@ -39,8 +39,12 @@ for (const sql of [
 
 const DISCOVER = 'https://discover.provider.plex.tv';
 const GAP_MS = 200;
-/** Workers sharing the show queue. Four is brisk without being rude. */
-const WORKERS = 4;
+/**
+ * Workers sharing the show queue. Each keeps its own gap between requests, and
+ * TVMaze's limit of about twenty requests in ten seconds is met with a wait,
+ * so six is brisk without being rude.
+ */
+const WORKERS = 6;
 
 export interface EpisodeRow {
   rating_key: string;
@@ -319,19 +323,22 @@ export async function syncEpisodes(
       const show = shows[i]!;
       onProgress?.(`Episode schedules, ${Math.min(next, shows.length)} of ${shows.length}: ${show.title}`);
       try {
-        const air = await airTimesFor(token, show.rating_key);
+        // TVMaze and plex.tv are asked at once, since neither answer needs the other.
+        const [air, allSeasons] = await Promise.all([
+          airTimesFor(token, show.rating_key),
+          children(token, show.rating_key),
+        ]);
+        const seasons = allSeasons.filter((s) => typeof s.index === 'number' && s.index > 0);
         await sleep(GAP_MS);
 
-        const seasons = (await children(token, show.rating_key)).filter(
-          (s) => typeof s.index === 'number' && s.index > 0,
-        );
+        // The two newest seasons cover both the current run and a recent finale,
+        // and both are read at once.
+        const recent = seasons.slice(-2).filter((s) => s.ratingKey);
+        const seasonEpisodes = await Promise.all(recent.map((s) => children(token, s.ratingKey!)));
         await sleep(GAP_MS);
-
-        // The two newest seasons cover both the current run and a recent finale.
-        for (const season of seasons.slice(-2)) {
-          if (!season.ratingKey) continue;
-          const eps = await children(token, season.ratingKey);
-          await sleep(GAP_MS);
+        for (let si = 0; si < recent.length; si += 1) {
+          const season = recent[si]!;
+          const eps = seasonEpisodes[si]!;
           for (const ep of eps) {
             if (!ep.ratingKey) continue;
             const seasonNo =
@@ -568,6 +575,8 @@ export function dismissEpisode(ratingKey: string, dismissed: boolean): void {
 
 /* ------------------------------------------------- what the server holds */
 
+class StopReading extends Error {}
+
 interface LocalEpisode {
   grandparentGuid?: string;
   parentIndex?: number;
@@ -602,44 +611,55 @@ export async function syncLocalEpisodes(
     resolution: string | null;
   }[] = [];
 
-  for (const key of sectionKeys) {
-    let start = 0;
-    for (;;) {
-      // The table is replaced whole at the end, so a list cut short by Stop
-      // would look like episodes had vanished. Leave the last full read alone.
-      if (shouldStop()) return -1;
-      onProgress?.(`Reading episodes already on the server (${rows.length})`);
-      const data = (await plexGet(
-        baseUrl,
-        token,
-        `/library/sections/${encodeURIComponent(key)}/all`,
-        {
-          type: '4',
-          includeGuids: '1',
-          'X-Plex-Container-Start': String(start),
-          'X-Plex-Container-Size': '500',
-        },
-        60_000,
-      )) as unknown as { MediaContainer?: { Metadata?: LocalEpisode[] } };
-      const batch = data.MediaContainer?.Metadata ?? [];
-      for (const e of batch) {
-        if (!e.grandparentGuid || typeof e.parentIndex !== 'number' || typeof e.index !== 'number') {
-          continue;
-        }
-        const media = e.Media ?? [];
-        rows.push({
-          guid: e.grandparentGuid,
-          season: e.parentIndex,
-          episode: e.index,
-          rating_key: e.ratingKey ? String(e.ratingKey) : null,
-          title: e.title ?? null,
-          file_count: media.length,
-          resolution: media[0]?.videoResolution ?? null,
-        });
+  // Every TV section at once, and within each the pages a few at a time.
+  let read = 0;
+  let sections: LocalEpisode[][];
+  try {
+    sections = await Promise.all(
+      sectionKeys.map((key) =>
+        pagedSection<LocalEpisode>(async (start, size) => {
+          // The table is replaced whole at the end, so a list cut short by Stop
+          // would look like episodes had vanished. Leave the last full read alone.
+          if (shouldStop()) throw new StopReading();
+          const data = (await plexGet(
+            baseUrl,
+            token,
+            `/library/sections/${encodeURIComponent(key)}/all`,
+            {
+              type: '4',
+              includeGuids: '1',
+              'X-Plex-Container-Start': String(start),
+              'X-Plex-Container-Size': String(size),
+            },
+            60_000,
+          )) as unknown as { MediaContainer?: { Metadata?: LocalEpisode[]; totalSize?: number } };
+          const items = data.MediaContainer?.Metadata ?? [];
+          read += items.length;
+          onProgress?.(`Reading episodes already on the server (${read})`);
+          return { items, totalSize: data.MediaContainer?.totalSize };
+        }),
+      ),
+    );
+  } catch (err) {
+    if (err instanceof StopReading) return -1;
+    throw err;
+  }
+
+  for (const batch of sections) {
+    for (const e of batch) {
+      if (!e.grandparentGuid || typeof e.parentIndex !== 'number' || typeof e.index !== 'number') {
+        continue;
       }
-      if (batch.length < 500) break;
-      start += batch.length;
-      if (start > 200_000) break; // sanity cap
+      const media = e.Media ?? [];
+      rows.push({
+        guid: e.grandparentGuid,
+        season: e.parentIndex,
+        episode: e.index,
+        rating_key: e.ratingKey ? String(e.ratingKey) : null,
+        title: e.title ?? null,
+        file_count: media.length,
+        resolution: media[0]?.videoResolution ?? null,
+      });
     }
   }
 

@@ -1,4 +1,5 @@
 import { mbidFromGuid, normaliseTitle } from './matching.ts';
+import { mapLimit } from './pool.ts';
 
 export interface PlexSection {
   key: string;
@@ -152,9 +153,15 @@ export async function fetchLibraryGuids(
   sections: PlexSection[],
 ): Promise<LibraryEntry[]> {
   const out: LibraryEntry[] = [];
-  for (const section of sections) {
-    const plexType = section.type === 'movie' ? '1' : '2';
-    const items = await listSectionItems(baseUrl, token, section.key, plexType);
+  // Every section is read at once, then gathered in the order they were listed.
+  const read = await Promise.all(
+    sections.map((section) =>
+      listSectionItems(baseUrl, token, section.key, section.type === 'movie' ? '1' : '2'),
+    ),
+  );
+  for (let s = 0; s < sections.length; s += 1) {
+    const section = sections[s]!;
+    const items = read[s]!;
     for (const item of items) {
       if (!item.guid || !item.guid.startsWith('plex://')) continue;
       const media = item.Media ?? [];
@@ -175,32 +182,68 @@ export async function fetchLibraryGuids(
   return out;
 }
 
-/** Pages through a library section. Plex caps a response at
- *  whatever the container size is, so we walk it explicitly. */
+/** Pages of a section requested at once, once the first says how many there are. */
+export const PAGE_WORKERS = 4;
+
+/**
+ * Where every page after the first starts, given the section's total. Capped,
+ * since a total in the hundreds of thousands means something is wrong.
+ */
+export function laterPageStarts(totalSize: number, pageSize: number): number[] {
+  const starts: number[] = [];
+  for (let start = pageSize; start < totalSize && start <= 200_000; start += pageSize) {
+    starts.push(start);
+  }
+  return starts;
+}
+
+/**
+ * Every item in a section, page by page. Plex caps a response at the container
+ * size, so the section is walked explicitly. The first page carries the
+ * section's total, so the rest are asked for a few at a time rather than one
+ * after another; a server that leaves the total out is walked in turn.
+ */
+export async function pagedSection<T>(
+  getPage: (start: number, size: number) => Promise<{ items: T[]; totalSize?: number }>,
+  pageSize = 500,
+): Promise<T[]> {
+  const first = await getPage(0, pageSize);
+  if (first.items.length < pageSize) return first.items;
+
+  if (typeof first.totalSize === 'number') {
+    const rest = await mapLimit(laterPageStarts(first.totalSize, pageSize), PAGE_WORKERS, async (start) =>
+      (await getPage(start, pageSize)).items,
+    );
+    return [first.items, ...rest].flat();
+  }
+
+  const out = [...first.items];
+  let start = pageSize;
+  for (;;) {
+    const { items } = await getPage(start, pageSize);
+    out.push(...items);
+    if (items.length < pageSize) break;
+    start += pageSize;
+    if (start > 200_000) break; // hard stop, something is wrong
+  }
+  return out;
+}
+
 async function listSectionItems(
   baseUrl: string,
   token: string,
   sectionKey: string,
   type: string,
 ): Promise<PlexMetadata[]> {
-  const pageSize = 500;
-  const out: PlexMetadata[] = [];
-  let start = 0;
-
-  for (;;) {
+  return pagedSection(async (start, size) => {
     const data = await plexGet(baseUrl, token, `/library/sections/${sectionKey}/all`, {
       type,
       includeGuids: '1',
       'X-Plex-Container-Start': String(start),
-      'X-Plex-Container-Size': String(pageSize),
+      'X-Plex-Container-Size': String(size),
     });
-    const batch = data.MediaContainer?.Metadata ?? [];
-    out.push(...batch);
-    if (batch.length < pageSize) break;
-    start += pageSize;
-    if (start > 200_000) break; // hard stop, something is wrong
-  }
-  return out;
+    return { items: data.MediaContainer?.Metadata ?? [], totalSize: data.MediaContainer?.totalSize };
+  });
 }
 
 function extractMbid(item: PlexMetadata): string | null {

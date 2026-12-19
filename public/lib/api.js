@@ -1,11 +1,17 @@
 /**
  * Talking to the server: plain requests, a guard against answers arriving
- * out of order, and the polling loop the long builds use.
+ * out of order, and the polling loop the long builds use. Every request is
+ * shown on the loading bar while it is out (see loading.js).
  */
 
+import { track } from './loading.js';
+
 export async function api(path, options) {
-  const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
-  const body = await res.json().catch(() => ({}));
+  const method = (options?.method ?? 'GET').toUpperCase();
+  const { res, body } = await track(method, path, async () => {
+    const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+    return { res: r, body: await r.json().catch(() => ({})) };
+  });
   // The server wants a session this page does not have. signin.js listens.
   if (res.status === 401 && body.signin) {
     window.dispatchEvent(new CustomEvent('pmt:signin-needed', { detail: { setup: Boolean(body.setup) } }));
