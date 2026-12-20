@@ -4,6 +4,12 @@ Every release of Plex Media Tracker, newest first, with the date it came out
 in Sydney. The app's What's new page is built from this file, so each release
 needs an entry here before it is tagged.
 
+## 2.1.2 (20 December 2026)
+
+- The NAS image builds again. 2.1.1's image left out the changelog file and
+  failed to build, so 2.1.1 reached the phone but never the NAS. Everything
+  listed under 2.1.1 arrives on the NAS with this release.
+
 ## 2.1.1 (20 December 2026)
 
 - Country top 40 is a view of its own under Discover. It shows Billboard's top
