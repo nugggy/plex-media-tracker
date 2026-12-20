@@ -1,9 +1,13 @@
 /**
  * What is popular right now, as opposed to what is coming for things already
- * followed. Films and television come from TMDB weekly trending; country
- * albums come from the Apple iTunes RSS chart, which needs no API key; the
- * country top 40 comes from Billboard's Country Airplay chart, which is what
- * mainstream US country radio is playing.
+ * followed. Films and television come from TMDB weekly trending. Country
+ * music comes from Billboard: the top 40 of Top Country Albums, and the top 40
+ * of Country Airplay for singles, which is what mainstream US country radio
+ * is playing. Neither needs a key.
+ *
+ * The country albums came from Apple's iTunes chart until 2.1.1. That chart
+ * counts iTunes purchases, which put small independent releases above the
+ * records everyone is actually playing.
  *
  * The design and the sources that were rejected are written up in
  * docs/specs/2026-09-19-trending-design.md.
@@ -20,7 +24,7 @@ import { mapLimit } from './pool.ts';
 
 /**
  * 'song' rather than 'single': rows of kind 'single' are deleted on every
- * start, left over from when the singles chart was dropped.
+ * start, left over from when the singles chart was first dropped.
  */
 export type TrendingKind = 'movie' | 'show' | 'album' | 'song';
 
@@ -32,49 +36,25 @@ export interface ChartRow {
   rank: number;
   title: string;
   subtitle: string;
+  /**
+   * A release date for films and shows. For the Billboard charts, which give
+   * none, the week the record first entered the chart, which for anything new
+   * is the week it came out. That is what lets Catalogue hide old records.
+   */
   release_date: string | null;
   thumb: string | null;
   link: string | null;
 }
 
-interface AppleEntry {
-  'im:name'?: { label?: string };
-  'im:artist'?: { label?: string };
-  'im:image'?: { label?: string; attributes?: { height?: string } }[];
-  'im:releaseDate'?: { label?: string };
-  id?: { attributes?: { 'im:id'?: string } };
-  link?: { attributes?: { href?: string } } | { attributes?: { href?: string } }[];
-}
-
-/** Apple links an album with one object, and has used an array of them elsewhere. */
-function firstHref(link: AppleEntry['link']): string | null {
-  const one = Array.isArray(link) ? link[0] : link;
-  return one?.attributes?.href ?? null;
-}
-
-/** Select the largest artwork by height, falling back to the last entry when heights are unavailable. */
-function largestImage(images: { label?: string; attributes?: { height?: string } }[]): string | null {
-  if (images.length === 0) return null;
-  let largest = images[0];
-  let largestHeight = 0;
-
-  for (const img of images) {
-    const height = img.attributes?.height ? parseInt(img.attributes.height, 10) : 0;
-    if (height > largestHeight) {
-      largestHeight = height;
-      largest = img;
-    }
-  }
-
-  return largestHeight > 0 ? largest.label ?? null : images[images.length - 1]?.label ?? null;
-}
-
 /* ------------------------------------------------------------ Billboard */
 
-/** Mainstream US country radio. Published weekly, read daily so a new week shows the day it lands. */
-export const BILLBOARD_COUNTRY = 'https://www.billboard.com/charts/country-airplay/';
+/** The two country charts, both published weekly and read daily so a new week shows the day it lands. */
+export const BILLBOARD_CHARTS: Record<'album' | 'song', string> = {
+  album: 'https://www.billboard.com/charts/country-albums/',
+  song: 'https://www.billboard.com/charts/country-airplay/',
+};
 
-/** How many places the top 40 keeps. Country Airplay runs to 60. */
+/** How many places each chart keeps. Billboard runs both deeper. */
 export const COUNTRY_TOP = 40;
 
 /** Billboard's artwork host, the only one its chart rows use. */
@@ -96,15 +76,20 @@ function plainText(html: string): string {
 }
 
 /**
- * The chart page as rows. Billboard has no feed, so this reads the page the
- * way a person would: each entry sits in a row container, its title in an h3
- * and its artists in the span straight after. Rank is the order on the page.
+ * A chart page as rows. Billboard has no feed, so this reads the page the way
+ * a person would: each entry sits in a row container, its title in an h3 and
+ * its artists in the span straight after. Rank is the order on the page.
  * Artwork is lazy-loaded, so the real address can be in data-lazy-src with a
  * placeholder in src; only an address on Billboard's own artwork host is kept.
+ * The row's details hold its debut chart date as a link to that week's chart.
  * A page whose layout has changed yields no rows rather than wrong ones, and
  * the build then reports the chart as not refreshed.
  */
-export function parseBillboardChart(html: string, limit = COUNTRY_TOP): ChartRow[] {
+export function parseBillboardChart(
+  html: string,
+  kind: 'album' | 'song',
+  limit = COUNTRY_TOP,
+): ChartRow[] {
   const out: ChartRow[] = [];
   const blocks = html.split('o-chart-results-list-row-container').slice(1);
   for (const block of blocks) {
@@ -114,35 +99,36 @@ export function parseBillboardChart(html: string, limit = COUNTRY_TOP): ChartRow
     const title = plainText(heading[1]!);
     const artist = plainText(heading[2]!);
     if (!title) continue;
-    const art = [...block.matchAll(/(?:data-lazy-src|src)="(https:\/\/charts-static\.billboard\.com\/[^"]+)"/g)][0];
+    const art = block.match(/(?:data-lazy-src|src)="(https:\/\/charts-static\.billboard\.com\/[^"]+)"/);
+    const debut = block.match(/Debut Chart Date[\s\S]*?\/charts\/[a-z0-9-]+\/(\d{4}-\d{2}-\d{2})\//);
     const rank = out.length + 1;
     out.push({
-      kind: 'song',
+      kind,
       id: `${normaliseArtistName(title)}|${normaliseArtistName(artist)}`,
       rank,
       title,
       subtitle: artist,
-      release_date: null,
+      release_date: debut ? debut[1]! : null,
       thumb: art ? art[1]! : null,
-      link: `${BILLBOARD_COUNTRY}?rank=${rank}`,
+      link: `${BILLBOARD_CHARTS[kind]}?rank=${rank}`,
     });
   }
   return out;
 }
 
-export async function trendingFromBillboard(): Promise<ChartRow[]> {
-  const res = await fetch(BILLBOARD_COUNTRY, {
+export async function trendingFromBillboard(kind: 'album' | 'song'): Promise<ChartRow[]> {
+  const res = await fetch(BILLBOARD_CHARTS[kind], {
     headers: { Accept: 'text/html', 'User-Agent': 'Mozilla/5.0 (compatible; PlexMediaTracker)' },
     signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) throw new Error(`Billboard returned HTTP ${res.status}`);
-  const rows = parseBillboardChart(await res.text());
+  const rows = parseBillboardChart(await res.text(), kind);
   if (rows.length === 0) throw new Error('Billboard\'s chart page could not be read');
   return rows;
 }
 
 /**
- * The artist to watch for a chart song. A duet or a feature names several,
+ * The artist to watch for a chart record. A duet or a feature names several,
  * and the one to follow is the first, whose record it is. The chart gives
  * names only, so the split is on the joiners Billboard uses.
  */
@@ -151,10 +137,10 @@ export function leadArtist(credit: string): string {
 }
 
 /**
- * Who to try, in order, for a chart song's artist: the whole credit first,
+ * Who to try, in order, for a chart record's artist: the whole credit first,
  * since a duo such as Brooks & Dunn is one act, then the lead artist.
  */
-export function songArtists(credit: string): string[] {
+export function chartArtists(credit: string): string[] {
   const lead = leadArtist(credit);
   return lead && lead !== credit ? [credit, lead] : [credit];
 }
@@ -166,32 +152,6 @@ async function firstResolved(names: string[]): Promise<string | null> {
     if (mbid) return mbid;
   }
   return null;
-}
-
-export function parseAppleChart(raw: unknown, kind: 'album' = 'album'): ChartRow[] {
-  const entries = (raw as { feed?: { entry?: AppleEntry[] } })?.feed?.entry;
-  if (!Array.isArray(entries)) return [];
-
-  const out: ChartRow[] = [];
-  for (const e of entries) {
-    // Guard against null or non-object elements in the array.
-    if (typeof e !== 'object' || e === null) continue;
-    const title = e['im:name']?.label;
-    if (!title) continue;
-    const images = e['im:image'] ?? [];
-    const artist = e['im:artist']?.label ?? '';
-    out.push({
-      kind,
-      id: e.id?.attributes?.['im:id'] ?? `${title}|${artist}`,
-      rank: out.length + 1,
-      title,
-      subtitle: artist,
-      release_date: e['im:releaseDate']?.label?.slice(0, 10) ?? null,
-      thumb: largestImage(images),
-      link: firstHref(e.link),
-    });
-  }
-  return out;
 }
 
 /* ------------------------------------------------------- artist resolution */
@@ -301,21 +261,6 @@ export function albumInLibrary(chartTitle: string, artist: LibraryArtist | null)
   return false;
 }
 
-/* --------------------------------------------------------------- Apple */
-
-/** Genre 6 is Country. The US chart leads the Australian one. */
-const APPLE_CHART = (what: string) =>
-  `https://itunes.apple.com/us/rss/${what}/limit=50/genre=6/json`;
-
-export async function trendingFromApple(): Promise<ChartRow[]> {
-  const res = await fetch(APPLE_CHART('topalbums'), {
-    headers: { Accept: 'application/json' },
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!res.ok) throw new Error(`Apple returned HTTP ${res.status}`);
-  return parseAppleChart(await res.json(), 'album');
-}
-
 /* ------------------------------------------------------------- storage */
 
 export interface TrendingRow extends ChartRow {
@@ -353,6 +298,10 @@ db.exec(SCHEMA);
 // Cheap and harmless to repeat, so it simply runs on every start.
 db.exec("DELETE FROM trending_items WHERE kind = 'single'");
 db.exec("DELETE FROM trending_hidden WHERE kind = 'single'");
+// The albums chart moved from Apple to Billboard in 2.1.1. Clearing Apple's
+// rows makes the albums chart count as never built, so it is rebuilt from
+// Billboard at once rather than a day later.
+db.exec("DELETE FROM trending_items WHERE kind = 'album' AND link NOT LIKE 'https://www.billboard.com/%'");
 
 /**
  * Hiding lives in its own table because trending_items is emptied and rewritten
@@ -505,11 +454,11 @@ export function listTrending(): TrendingRow[] {
       r.kind === 'movie' || r.kind === 'show'
         ? r.rating_key !== null && watchlisted.has(r.rating_key as string)
         : r.mbid !== null && watchedArtists.has(r.mbid as string),
-    // A song is never marked as held: the library is read album by album, and
-    // a single's title rarely matches the album it later lands on.
     // Same branch-on-kind reasoning as tracked. Films and shows carry a Plex
-    // GUID once resolved; music never does, because Apple's chart has no Plex
-    // identifier at all. Music ownership is checked instead through the
+    // GUID once resolved; music never does, because Billboard's charts have no
+    // Plex identifier at all. A single is never marked as held: the library is
+    // read album by album, and a single's title rarely matches the album it
+    // later lands on. Music ownership is checked instead through the
     // resolved artist's own albums, at the album named by this exact row, not
     // the artist as a whole: see albumInLibrary for why that is deliberate.
     in_library:
@@ -539,8 +488,8 @@ const MATCH_WORKERS = 4;
 
 /**
  * Builds the charts named in `kinds`, all of them by default, into one table:
- * TMDB films and shows, the Apple country albums chart and the Billboard
- * country top 40. Each chart is fetched and resolved inside its own try/catch
+ * TMDB films and shows, and Billboard's country top 40 albums and singles.
+ * Each chart is fetched and resolved inside its own try/catch
  * so one failing service (TMDB down, Billboard unreachable) cannot empty the
  * others; the failure is recorded in `notes` and reported in the returned
  * message instead.
@@ -637,14 +586,12 @@ export async function buildTrending(
   const musicChart = async (
     kind: 'album' | 'song',
     label: string,
-    fetchChart: () => Promise<ChartRow[]>,
-    artistsOf: (credit: string) => string[],
   ): Promise<void> => {
     const say = board(kind);
     say(`Trending ${label}`);
     const built: TrendingRow[] = [];
     try {
-      const chart = await fetchChart();
+      const chart = await trendingFromBillboard(kind);
       for (let i = 0; i < chart.length; i += 1) {
         const row = chart[i]!;
         // Named per artist rather than just a counter: MusicBrainz allows one
@@ -655,7 +602,7 @@ export async function buildTrending(
           ...row,
           rating_key: null,
           guid: null,
-          mbid: await firstResolved(artistsOf(row.subtitle)),
+          mbid: await firstResolved(chartArtists(row.subtitle)),
           tracked: false,
           in_library: false,
         });
@@ -680,8 +627,8 @@ export async function buildTrending(
       if (want.has('show')) stale.push('shows');
     }
   }
-  if (want.has('album')) parts.push(musicChart('album', 'country albums', trendingFromApple, (a) => [a]));
-  if (want.has('song')) parts.push(musicChart('song', 'country top 40', trendingFromBillboard, songArtists));
+  if (want.has('album')) parts.push(musicChart('album', 'country top 40 albums'));
+  if (want.has('song')) parts.push(musicChart('song', 'country top 40 singles'));
   await Promise.all(parts);
 
   saveTrending(rows, succeeded);

@@ -138,8 +138,8 @@ hand who later turns up in your Plex library is merged into one entry.
 Long lists (the watchlist, artists and Upgrades) load a hundred rows at a time
 and have an A to Z bar for jumping to a letter.
 
-**Discover** is for finding things you do not follow yet, in four views:
-Search, Suggestions, Trending and Friends. It opens on Search.
+**Discover** is for finding things you do not follow yet, in five views:
+Search, Suggestions, Trending, Country top 40 and Friends. It opens on Search.
 
 **Search** looks up a film, show or artist and adds it without leaving the app.
 **Details** on a film or show opens the synopsis, cast, director, runtime and
@@ -164,41 +164,41 @@ quick.
 Suggestions show this year onwards by default, because TMDB recommendations
 lean heavily on catalogue. Tick **Include previous years** for the rest.
 
-**Trending** is what is popular right now, rather than what is coming for
-things you already follow. Films and shows come from TMDB's weekly trending
-list and need the same free TMDB key as film dates and Suggestions; without
-one they cannot be fetched at all. Country albums come from the US Apple
-chart and need no key, so the country album chart works regardless.
+**Trending** is the films and shows that are popular right now, rather than
+what is coming for things you already follow. They come from TMDB's weekly
+trending lists and need the same free TMDB key as film dates and Suggestions;
+without one they cannot be fetched at all. Each list runs fifty deep, and the
+Catalogue tickbox hides films released more than a year ago. Shows are exempt
+from that rule, because the only date the chart carries for a series is when
+it first aired, and a show can run for a decade. The rank is our position
+after removing TMDB's duplicate entries, not TMDB's.
 
-**Country top 40** is Billboard's Country Airplay chart, what mainstream US
-country radio is playing, cut to the top 40. Billboard publishes it weekly; the
-app reads it every day, so a new week's chart shows the day it lands. Billboard
-has no feed, so the app reads the chart page itself. If Billboard changes the
-page, the top 40 stops refreshing and the tab says it is showing the previous
-chart. Watch artist follows the song's first artist, after trying the whole
-credit, so a duo is followed as one act.
+**Country top 40** is Billboard's top 40 country albums. Tick **Singles** to
+add the top 40 from Country Airplay, which is what mainstream US country radio
+is playing; the tickbox is remembered. Billboard publishes both weekly and the
+app reads them every day, so a new week's charts show the day they land.
+Billboard has no feed, so the app reads the chart pages themselves. If
+Billboard changes a page, that chart stops refreshing and the app says it is
+showing the previous one.
 
-Each chart runs fifty deep, and the Catalogue tickbox hides anything released
-more than a year ago. Shows are exempt from that rule, because the only date
-the chart carries for a series is when it first aired, and a show can run for
-a decade, so judging one by its premiere would file a series airing new
-episodes this week alongside a record from 1973. Albums and films still follow
-the rule as normal. By default films and shows keep the full fifty, but the
-album chart thins out: in a typical week only about two in five of the top fifty country
-albums are less than a year old, the rest being records people have owned for
-years. Tick Catalogue to see the whole chart. The rank on each row is fixed
-once the chart is built and is never renumbered by hiding catalogue rows, so
-hiding catalogue leaves gaps in the sequence, such as 1, 2, 3, 5, 6, 8, rather
-than pretending the chart is shorter than it really is. For albums that
-rank is Apple's own chart position; for films and shows it is
-our position after removing TMDB's duplicate entries, not TMDB's.
+Billboard gives no release dates, so each record shows the week it first
+entered the chart, which for anything new is the week it came out. Most of a
+country chart is records that have been there for years (in December, a good
+part of it is Christmas albums), so this page opens with Catalogue ticked and
+shows the whole top 40. Untick it to hide records that first charted more than
+a year ago. The rank is Billboard's and is never renumbered, so hiding
+catalogue leaves gaps rather than pretending the chart is shorter. Watch
+artist follows the record's first artist, after trying the whole credit, so a
+duo is followed as one act. An album shows In Plex when you have it; a single
+is never marked, since the library is read album by album.
 
-Building the charts takes a few minutes, most of it MusicBrainz matching each
-country artist at its one-request-a-second limit, though artists are
-remembered for a fortnight. The weekly charts are rebuilt on their own once
-they are more than a week old, and the top 40 once it is more than a day old,
-when the app starts, when you open Trending, and on the NAS every fifteen
-minutes. Only the charts that are due are rebuilt. It waits while a music scan is
+Building takes a few minutes, most of it MusicBrainz matching each country
+artist at its one-request-a-second limit, though artists are remembered for a
+fortnight. Films and shows are rebuilt on their own once they are more than a
+week old, and the country charts once they are more than a day old, when the
+app starts, when you open either page, and on the NAS every fifteen minutes.
+Only the charts that are due are rebuilt, and each page's button rebuilds only
+its own charts. It waits while a music scan is
 running, and after a failed rebuild it leaves it six hours before trying
 again.
 
@@ -305,7 +305,7 @@ npm run typecheck
 | `src/musicbrainz.ts` | MusicBrainz, including the rate limiter |
 | `src/suggestions.ts` | ListenBrainz and Plex similar-item suggestions |
 | `src/artistinfo.ts` | An artist's photograph and description, from MusicBrainz and Wikidata |
-| `src/trending.ts` | The TMDB, Apple and Billboard charts, matching them to Plex and MusicBrainz, and what gets stored |
+| `src/trending.ts` | The TMDB and Billboard charts, matching them to Plex and MusicBrainz, and what gets stored |
 | `src/youtube.ts` | Resolving a title to a YouTube video to embed |
 | `src/details.ts` | Synopsis and cast behind a search result |
 | `src/matching.ts` | Title and artist name normalisation |
@@ -320,7 +320,7 @@ On a PC the server binds to `127.0.0.1` only, so it is not reachable from other
 machines on your network. In the NAS container it listens on the network, and
 then every call except signing in needs a session (`src/auth.ts`). Neither your
 Plex token nor your TMDB key is ever sent to the browser or the phone. All artwork, including the Trending charts', is proxied through the
-server too, so the browser never contacts Plex, Apple, Billboard or TMDB directly.
+server too, so the browser never contacts Plex, Billboard or TMDB directly.
 
 ## Known rough edges
 

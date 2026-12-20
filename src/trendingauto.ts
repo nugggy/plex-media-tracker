@@ -1,7 +1,7 @@
 /**
- * Keeping the Trending charts current without a button press. Films, shows
- * and country albums are weekly charts, so each is rebuilt once it is more
- * than a week old. The country top 40 is read daily, so a new week's chart
+ * Keeping the Trending charts current without a button press. Films and
+ * shows are weekly charts, so each is rebuilt once it is more than a week
+ * old. The two Billboard country charts are read daily, so a new week's chart
  * shows the day Billboard publishes it. A rebuild starts on its own when the
  * app starts, when the Trending tab is opened, and on the NAS every fifteen
  * minutes, and it rebuilds only the charts that are due.
@@ -23,11 +23,11 @@ export const trendingJob = createJob('trending');
 /** The weekly charts are out of date after a week. */
 export const TRENDING_MAX_AGE_MS = 7 * 86_400_000;
 
-/** The country top 40 is out of date after a day. */
-export const SONG_MAX_AGE_MS = 86_400_000;
+/** The Billboard country charts are out of date after a day. */
+export const COUNTRY_MAX_AGE_MS = 86_400_000;
 
 export function maxAgeMs(kind: TrendingKind): number {
-  return kind === 'song' ? SONG_MAX_AGE_MS : TRENDING_MAX_AGE_MS;
+  return kind === 'album' || kind === 'song' ? COUNTRY_MAX_AGE_MS : TRENDING_MAX_AGE_MS;
 }
 
 /** After an automatic build fails, this long passes before another is tried. */

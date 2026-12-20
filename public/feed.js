@@ -368,10 +368,10 @@ export function groupByDay(rows) {
 }
 
 /**
- * Thirty of the top fifty country albums are usually older than a year, so
- * without this the tab is mostly records you have owned for decades. A row
- * with no date is never catalogue: Apple omits the date on some brand new
- * releases, and hiding something new for want of a date is the worse error.
+ * Most of a country chart is records older than a year, so this is how the
+ * chart can be cut down to what is new. A row with no date is never
+ * catalogue: a source can leave the date off a brand new release, and hiding
+ * something new for want of a date is the worse error.
  *
  * Uses calendar arithmetic to compare exact years, not elapsed days, because
  * 365 days does not equal twelve calendar months. A record released exactly

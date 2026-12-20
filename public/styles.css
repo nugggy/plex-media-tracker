@@ -151,6 +151,57 @@ code {
   gap: 8px;
 }
 
+/* The version under the title. It opens What's new, so it is a button, made
+   to read as a small line of text. */
+.version-btn {
+  display: inline-block;
+  margin: 3px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.version-btn:hover,
+.version-btn:focus-visible {
+  color: var(--text);
+}
+
+/* --------------------------------------------------------- what's new */
+
+.changelog-title {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.changelog-title:focus {
+  outline: none;
+}
+.changelog-release {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.changelog-version {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.changelog-changes {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+.changelog-changes li + li {
+  margin-top: 4px;
+}
+
 /* -------------------------------------------------------------- buttons */
 
 .btn {
@@ -1767,6 +1818,10 @@ legend {
   }
   .tagline {
     display: none;
+  }
+  .version-btn {
+    margin-top: 1px;
+    font-size: 11.5px;
   }
   .topbar-actions {
     flex: none;

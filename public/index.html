@@ -26,6 +26,7 @@
         <div>
           <h1>Plex Media Tracker</h1>
           <p class="tagline">New releases and watchlist arrivals from your Plex server</p>
+          <button type="button" id="version-btn" class="version-btn" title="What's new" hidden></button>
         </div>
       </div>
       <div class="topbar-actions">
@@ -102,7 +103,7 @@
         <div class="more-list">
           <button type="button" class="more-item" data-go="discover">
             <span class="more-title">Discover</span>
-            <span class="muted small">Search, suggestions, trending and friends</span>
+            <span class="muted small">Search, suggestions, trending, country top 40 and friends</span>
           </button>
           <button type="button" class="more-item" data-go="library">
             <span class="more-title">Library</span>
@@ -313,6 +314,7 @@
           <button class="subtab is-active" data-sub="search" role="tab" id="subtab-search" aria-controls="panel-search" aria-selected="true" tabindex="0">Search</button>
           <button class="subtab" data-sub="suggestions" role="tab" id="subtab-suggestions" aria-controls="panel-suggestions" aria-selected="false" tabindex="-1">Suggestions</button>
           <button class="subtab" data-sub="trending" role="tab" id="subtab-trending" aria-controls="panel-trending" aria-selected="false" tabindex="-1">Trending</button>
+          <button class="subtab" data-sub="country" role="tab" id="subtab-country" aria-controls="panel-country" aria-selected="false" tabindex="-1">Country top 40</button>
           <button class="subtab" data-sub="friends" role="tab" id="subtab-friends" aria-controls="panel-friends" aria-selected="false" tabindex="-1">Friends</button>
         </nav>
 
@@ -378,9 +380,8 @@
       <section id="panel-trending" class="subpanel" role="tabpanel" aria-labelledby="subtab-trending" hidden>
         <div class="panel-head">
           <p class="muted">
-            What is popular right now. Films and shows from TMDB, country albums from the US
-            Apple chart, and the country top 40 from Billboard's Country Airplay chart, which is
-            checked every day.
+            Films and shows that are popular right now, from TMDB's weekly trending lists.
+            Country music has its own view, Country top 40.
           </p>
           <button type="button" class="btn" id="trending-btn">Build trending</button>
         </div>
@@ -397,8 +398,6 @@
           <div class="chips" id="tr-chips" role="group" aria-label="Type">
             <button type="button" class="chip is-on" data-tr="movie" aria-pressed="true">Films</button>
             <button type="button" class="chip is-on" data-tr="show" aria-pressed="true">Shows</button>
-            <button type="button" class="chip is-on" data-tr="album" aria-pressed="true">Albums</button>
-            <button type="button" class="chip is-on" data-tr="song" aria-pressed="true">Country top 40</button>
           </div>
           <select class="input" id="tr-held" aria-label="Filter by Plex">
             <option value="all">In Plex or not</option>
@@ -411,6 +410,41 @@
         </div>
         <div class="filter-summary"><span id="tr-summary"></span></div>
         <div id="tr-list" class="poster-grid"></div>
+      </section>
+
+      <!-- Country top 40 ---------------------------------------------------- -->
+      <section id="panel-country" class="subpanel" role="tabpanel" aria-labelledby="subtab-country" hidden>
+        <div class="panel-head">
+          <p class="muted">
+            Billboard's top 40 country albums, checked every day. Tick Singles to add the top 40
+            from Country Airplay, which is what mainstream US country radio is playing.
+          </p>
+          <button type="button" class="btn" id="country-btn">Rebuild charts</button>
+        </div>
+        <div id="co-notice" class="notice" role="status" hidden></div>
+        <div id="co-progress" class="progress progress-inline" role="status" aria-live="off" hidden></div>
+        <div class="filters">
+          <input
+            type="search"
+            id="co-filter" aria-label="Search country top 40"
+            class="input search"
+            placeholder="Search country top 40"
+            autocomplete="off"
+          />
+          <select class="input" id="co-held" aria-label="Filter by Plex">
+            <option value="all">In Plex or not</option>
+            <option value="held">Only in Plex</option>
+            <option value="missing">Not in Plex</option>
+          </select>
+          <label class="check">
+            <input type="checkbox" id="co-catalogue" checked /> Catalogue
+          </label>
+          <label class="check">
+            <input type="checkbox" id="co-singles" /> Singles
+          </label>
+        </div>
+        <div class="filter-summary"><span id="co-summary"></span></div>
+        <div id="co-list" class="poster-grid"></div>
       </section>
 
       <!-- Friends ------------------------------------------------------- -->
@@ -541,6 +575,15 @@
       </section>
 
       <!-- Settings ------------------------------------------------------ -->
+      <!-- What's new, opened from the version in the header ------------- -->
+      <section id="panel-changelog" class="panel" aria-labelledby="changelog-title" hidden>
+        <div class="panel-head">
+          <h2 id="changelog-title" class="changelog-title" tabindex="-1">What's new</h2>
+          <p class="muted" id="changelog-intro"></p>
+        </div>
+        <div id="changelog-list" class="changelog"></div>
+      </section>
+
       <section id="panel-settings" class="panel" role="tabpanel" aria-labelledby="tab-settings" hidden>
         <p id="settings-unsaved" class="notice" role="status" hidden></p>
         <form id="settings-form" class="form" novalidate>

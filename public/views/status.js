@@ -9,6 +9,7 @@ import { api, post } from '../lib/api.js';
 import { state } from '../lib/state.js';
 import { fraction, timeLeftText } from '../lib/progress.js';
 import { loadArtists } from './artists.js';
+import { showVersion } from './changelog.js';
 import { loadFriends } from './friends.js';
 import { loadLibrary } from './library.js';
 import { loadReleases, prefetchFeed, updateFeedBadges } from './releases.js';
@@ -83,9 +84,10 @@ const PHASE_TEXT = {
 
 export async function refreshState() {
   try {
-    const { configured, counts, progress, scans, machine_id, restart_needed, music_problem } =
+    const { configured, counts, progress, scans, machine_id, restart_needed, music_problem, version } =
       await api('/api/state');
     state.machineId = machine_id ?? null;
+    showVersion(version);
 
     updateFeedBadges(counts);
     // Artists counts the active ones, which is what the Artists list opens on.

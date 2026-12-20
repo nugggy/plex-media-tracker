@@ -10,6 +10,7 @@ import { resumeIfRunning } from './lib/api.js';
 import { whenSignedIn, wireSignIn } from './lib/signin.js';
 import { state } from './lib/state.js';
 import { loadArtists } from './views/artists.js';
+import { loadChangelog } from './views/changelog.js';
 import { loadDash, stopNowPlaying } from './views/dash.js';
 import { loadFriends } from './views/friends.js';
 import { loadLibrary } from './views/library.js';
@@ -34,7 +35,7 @@ import { loadGaps, loadWatchlist } from './views/watchlist.js';
  */
 const TAB_GROUPS = {
   following: ['watchlist', 'artists'],
-  discover: ['search', 'suggestions', 'trending', 'friends'],
+  discover: ['search', 'suggestions', 'trending', 'country', 'friends'],
   library: ['missing', 'duplicates', 'upgrades', 'lyrics'],
 };
 
@@ -85,7 +86,7 @@ function showTab(name) {
     loadSuggestions();
     resumeIfRunning('/api/suggestions/progress', suggestionsPoll);
   }
-  if (view === 'trending') {
+  if (view === 'trending' || view === 'country') {
     loadTrending();
     resumeIfRunning('/api/trending/progress', trendingPoll);
   }
@@ -95,6 +96,7 @@ function showTab(name) {
   }
   if (view === 'friends') loadFriends();
   if (view === 'settings') loadSettings();
+  if (view === 'changelog') loadChangelog();
 }
 
 /** Only the selected tab sits in the Tab order; the arrow keys reach the rest. */
@@ -131,6 +133,11 @@ function wireTabKeys(list, selector, nameOf) {
 }
 
 $$('.tab, .bnav-tab').forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
+// The version in the header opens What's new, which no tab leads to.
+$('#version-btn').addEventListener('click', () => {
+  showTab('changelog');
+  $('#changelog-title').focus();
+});
 $$('.subtab').forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.sub)));
 wireTabKeys($('.tabs'), '.tab', (t) => t.dataset.tab);
 wireTabKeys($('.bottomnav'), '.bnav-tab', (t) => t.dataset.tab);

@@ -52,10 +52,12 @@ export const state = {
   trending: [],
   trendingBuiltAt: null,
   trendingHasKey: true,
-  // The charts are old enough to rebuild, or a rebuild is under way.
-  trendingStale: false,
+  // A rebuild is under way.
   trendingBuilding: false,
-  trFilters: { q: '', kinds: new Set(['movie', 'show', 'album', 'song']), catalogue: false, held: 'all' },
+  trFilters: { q: '', kinds: new Set(['movie', 'show']), catalogue: false, held: 'all' },
+  // Country opens on the whole top 40: most of a country chart is records more
+  // than a year old, so hiding catalogue would leave a handful.
+  coFilters: { q: '', catalogue: true, held: 'all', singles: false },
   searchKinds: new Set(['movie', 'show', 'artist']),
   searchHits: [],
   searchNotes: [],

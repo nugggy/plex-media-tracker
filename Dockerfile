@@ -6,6 +6,7 @@ WORKDIR /app
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+COPY CHANGELOG.md ./
 
 ENV NODE_ENV=production \
     TZ=Australia/Sydney \

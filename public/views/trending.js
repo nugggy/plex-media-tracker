@@ -1,12 +1,15 @@
 /**
- * Discover, Trending.
+ * Discover, Trending and Country. Both pages are views of the same charts and
+ * the same build: Trending shows the TMDB films and shows, Country shows
+ * Billboard's top 40 country albums and, with Singles ticked, the top 40
+ * singles. One page config per view keeps the two from drifting apart.
  */
 
 import { fold, plural, formatDate, relativeDays, filterCatalogue, daysSince } from '../feed.js';
 import { $, banner, el } from '../lib/dom.js';
 import { api, poller, post } from '../lib/api.js';
 import { renderJobProgress } from '../lib/progress.js';
-import { state } from '../lib/state.js';
+import { loadPref, savePref, state } from '../lib/state.js';
 import {
   addToWatchlistButton,
   artwork,
@@ -17,7 +20,38 @@ import {
   wireChips,
 } from '../components.js';
 
-/* -------------------------------------------------------------- trending */
+/**
+ * Each page: the element id prefix, which charts it shows and in what order,
+ * what its build button rebuilds, and how stale its charts may get before the
+ * notice says so (films and shows are weekly, the country charts daily).
+ */
+const PAGES = {
+  trending: {
+    prefix: 'tr',
+    kinds: ['movie', 'show'],
+    button: '#trending-btn',
+    buttonLabel: 'Build trending',
+    staleDays: 7,
+    filters: () => state.trFilters,
+  },
+  country: {
+    prefix: 'co',
+    kinds: ['album', 'song'],
+    button: '#country-btn',
+    buttonLabel: 'Rebuild charts',
+    staleDays: 1,
+    filters: () => state.coFilters,
+  },
+};
+
+const KIND_LABEL = {
+  movie: 'Films',
+  show: 'Shows',
+  album: 'Country top 40 albums',
+  song: 'Country top 40 singles',
+};
+
+const isVideoKind = (kind) => kind === 'movie' || kind === 'show';
 
 export async function loadTrending() {
   try {
@@ -25,60 +59,47 @@ export async function loadTrending() {
     state.trending = r.items;
     state.trendingBuiltAt = r.built_at;
     state.trendingHasKey = r.has_tmdb_key;
-    // A server that predates these fields still gets a notice: a chart over a
-    // week old is stale by the same measure the server uses.
-    state.trendingStale = r.stale ?? (chartAge() ?? 0) >= 7;
     state.trendingBuilding = Boolean(r.building);
     // The server can start a build by itself, on start-up or when this tab is
     // opened, so a build already under way is followed here too.
     if (state.trendingBuilding) trendingPoll.start();
-    renderTrending();
+    renderAll();
   } catch (err) {
     banner(err.message);
   }
 }
 
-/**
- * Days since the oldest weekly chart was built, or null when none has been.
- * The daily top 40 is left out: it is rebuilt every day by itself, so a day
- * old is normal for it and says nothing about the rest.
- */
-function chartAge() {
-  const ages = Object.entries(state.trendingBuiltAt ?? {})
-    .filter(([kind]) => kind !== 'song')
-    .map(([, d]) => daysSince(d))
+function renderAll() {
+  for (const page of Object.values(PAGES)) renderPage(page);
+}
+
+/** Days since the oldest of a page's charts was built, or null when none has been. */
+function chartAge(page) {
+  const ages = page.kinds
+    .map((kind) => daysSince(state.trendingBuiltAt?.[kind]))
     .filter((n) => n !== null);
   return ages.length ? Math.max(...ages) : null;
 }
 
 /**
- * The notice above the charts. The small "built 18 days ago" beside each
- * heading was too easy to miss, so an old chart, or one being rebuilt, says so
- * in a line of its own with the button to fix it.
+ * The notice above a page's charts. The small "built 18 days ago" beside each
+ * heading was too easy to miss, so an old chart says so in a line of its own
+ * with the button to fix it. A build under way shows in its own strip instead.
  */
-function renderTrendingNotice() {
-  const notice = $('#tr-notice');
-  // A build under way shows in its own strip, with how long is left.
-  if (state.trendingBuilding) {
+function renderNotice(page) {
+  const notice = $(`#${page.prefix}-notice`);
+  const age = chartAge(page);
+  const shown = state.trending.some((t) => page.kinds.includes(t.kind));
+  if (state.trendingBuilding || !shown || age === null || age <= page.staleDays) {
     notice.hidden = true;
     notice.replaceChildren();
     return;
   }
-  if (!state.trendingStale || !state.trending.length) {
-    notice.hidden = true;
-    notice.replaceChildren();
-    return;
-  }
-  const age = chartAge();
   notice.replaceChildren(
-    el(
-      'span',
-      {},
-      age ? `These charts are ${plural(age, 'day')} old.` : 'These charts are out of date.',
-    ),
+    el('span', {}, `These charts are ${plural(age, 'day')} old.`),
     el(
       'button',
-      { type: 'button', class: 'btn btn-tiny', onclick: (e) => startTrendingBuild(e.currentTarget) },
+      { type: 'button', class: 'btn btn-tiny', onclick: (e) => startBuild(page, e.currentTarget) },
       'Rebuild',
     ),
   );
@@ -86,23 +107,39 @@ function renderTrendingNotice() {
 }
 
 /**
- * The advice line under "Nothing matches" in Trending. Pulled out of the
- * render function because nesting a third condition into the inline ternary
- * is exactly how the catalogue-already-ticked case slipped through twice.
+ * The advice line under "Nothing matches". Pulled out of the render function
+ * because nesting a third condition into the inline ternary is exactly how
+ * the catalogue-already-ticked case slipped through twice.
  */
-function trendingMatchHint(f) {
-  if (f.kinds.size === 0) return 'Turn at least one type back on.';
+function matchHint(f) {
+  if (f.kinds && f.kinds.size === 0) return 'Turn at least one type back on.';
   if (f.held !== 'all') return 'Try a different search, or set the Plex filter back to In Plex or not.';
   if (f.catalogue) return 'Try a different search.';
   return 'Try a different search, or tick Catalogue to include older records.';
 }
 
-function renderTrending() {
-  const f = state.trFilters;
+/** Which of the page's charts are switched on. Singles start hidden. */
+function kindShown(page, kind) {
+  const f = page.filters();
+  if (kind === 'song') return f.singles;
+  return f.kinds ? f.kinds.has(kind) : true;
+}
+
+function emptyText(page) {
+  if (page === PAGES.country) return 'Press Rebuild charts. It takes a minute or two the first time.';
+  return state.trendingHasKey
+    ? 'Press Build trending. It takes a minute or so the first time.'
+    : 'Films and shows need a free TMDB key in Settings.';
+}
+
+function renderPage(page) {
+  const f = page.filters();
   const q = fold(f.q).trim();
+  const mine = state.trending.filter((t) => page.kinds.includes(t.kind));
+  // Counted against the charts switched on, so hidden singles do not swell the total.
+  const shown = mine.filter((t) => kindShown(page, t.kind));
   const rows = filterCatalogue(
-    state.trending
-      .filter((t) => f.kinds.has(t.kind))
+    shown
       .filter((t) => !q || fold(t.title).includes(q) || fold(t.subtitle).includes(q))
       // "Not in Plex" keeps rows that could not be checked as well, since
       // nothing says they are held and this filter is for finding what to get.
@@ -110,12 +147,10 @@ function renderTrending() {
     f.catalogue,
   );
 
-  $('#tr-summary').textContent = state.trending.length
-    ? `${rows.length} of ${plural(state.trending.length, 'item')}`
-    : '';
+  $(`#${page.prefix}-summary`).textContent = shown.length ? `${rows.length} of ${plural(shown.length, 'item')}` : '';
 
-  renderTrendingNotice();
-  const list = $('#tr-list');
+  renderNotice(page);
+  const list = $(`#${page.prefix}-list`);
   releaseArtwork(list);
   list.replaceChildren();
 
@@ -124,51 +159,38 @@ function renderTrending() {
       el(
         'div',
         { class: 'empty' },
-        el('strong', {}, state.trending.length ? 'Nothing matches' : 'Nothing built yet'),
-        state.trending.length
-          ? trendingMatchHint(f)
-          : state.trendingHasKey
-            ? 'Press Build trending. It takes a minute or so the first time.'
-            : 'Press Build trending for country music. Films and shows need a free TMDB key in Settings.',
+        el('strong', {}, mine.length ? 'Nothing matches' : 'Nothing built yet'),
+        mine.length ? matchHint(f) : emptyText(page),
       ),
     );
     return;
   }
 
   // One run of posters per chart, under its own heading. Without this the
-  // charts read as one flat list, so a row numbered 1 appears two or three
-  // times with nothing saying which chart it belongs to. The fixed order
-  // matches the filter chips, not the alphabetical kind order the rows arrive
-  // in from the server.
-  for (const kind of TR_KIND_ORDER) {
+  // charts read as one flat list, so a row numbered 1 appears twice with
+  // nothing saying which chart it belongs to.
+  for (const kind of page.kinds) {
     const group = rows.filter((t) => t.kind === kind);
     if (group.length === 0) continue;
-    list.append(trendingHeadingRow(kind, group.length));
-    for (const t of group) list.append(trendingCard(t));
+    list.append(headingRow(kind, group.length));
+    for (const t of group) list.append(chartCard(t));
   }
 }
 
-const TR_KIND_ORDER = ['movie', 'show', 'album', 'song'];
-const TR_KIND_LABEL = { movie: 'Films', show: 'Shows', album: 'Albums', song: 'Country top 40' };
-
 /**
  * The heading above one chart's run of posters. Built per kind rather than
- * once for the whole tab: after a partial rebuild one chart can be a lot
- * older than the others, and labelling a stale chart with today's date is
- * the single worst outcome this feature can produce.
+ * once for the page: after a partial rebuild one chart can be a lot older
+ * than the other, and labelling a stale chart with today's date is the
+ * single worst outcome this feature can produce.
  */
-function trendingHeadingRow(kind, count) {
+function headingRow(kind, count) {
   const built = state.trendingBuiltAt?.[kind];
   const relative = built ? `built ${relativeDays(built)}` : null;
   return el(
     'div',
     { class: 'day-head' },
-    el('span', { class: 'day-name' }, TR_KIND_LABEL[kind] ?? kind),
-    el(
-      'span',
-      { class: 'muted small' },
-      [relative, plural(count, 'item')].filter(Boolean).join(' · '),
-    ),
+    el('span', { class: 'day-name' }, KIND_LABEL[kind] ?? kind),
+    el('span', { class: 'muted small' }, [relative, plural(count, 'item')].filter(Boolean).join(' · ')),
   );
 }
 
@@ -178,11 +200,11 @@ function trendingHeadingRow(kind, count) {
  * actions are ordinary buttons and links in reading order, so the keyboard
  * reaches each one without any hovering.
  */
-function trendingCard(t) {
+function chartCard(t) {
   const card = el('article', { class: 'poster-card' });
-  const isVideo = t.kind === 'movie' || t.kind === 'show';
+  const isVideo = isVideoKind(t.kind);
   // Artwork always goes through the /thumb proxy, the same as every other
-  // card, so the page never contacts Apple or TMDB directly.
+  // card, so the page never contacts Billboard or TMDB directly.
   const art = artwork(t.thumb ? `/thumb?url=${encodeURIComponent(t.thumb)}` : null, t.title, isVideo);
 
   card.append(
@@ -204,12 +226,8 @@ function trendingCard(t) {
         el('span', { class: 'sr-only' }, `Number ${t.rank}: `),
         t.title,
       ),
-      el(
-        'p',
-        { class: 'poster-meta' },
-        [t.subtitle, t.release_date ? formatDate(t.release_date) : null].filter(Boolean).join(' · '),
-      ),
-      el('div', { class: 'card-meta' }, trendingHeldTag(t), trackedTag(t)),
+      el('p', { class: 'poster-meta' }, [t.subtitle, chartDate(t)].filter(Boolean).join(' · ')),
+      el('div', { class: 'card-meta' }, heldTag(t), trackedTag(t)),
       el(
         'div',
         { class: 'poster-actions' },
@@ -223,7 +241,7 @@ function trendingCard(t) {
                 {
                   // 'single' here only tells the YouTube lookup to search for
                   // music rather than a trailer.
-                  kind: t.kind === 'album' || t.kind === 'song' ? 'single' : t.kind,
+                  kind: isVideo ? t.kind : 'single',
                   title: t.title,
                   subtitle: t.subtitle,
                 },
@@ -233,7 +251,7 @@ function trendingCard(t) {
           isVideo ? 'Trailer' : 'Play',
         ),
         linkButton(t.link, 'Details'),
-        trendingAction(t),
+        chartAction(t),
         confirmingButton(
           'Not for me',
           'Hide, sure?',
@@ -250,31 +268,40 @@ function trendingCard(t) {
 }
 
 /**
- * "Not in Plex" only when the row could actually be checked: a film or show
- * needs a resolved Plex GUID, music a resolved artist. Without one, a missing
- * tick means "don't know", and labelling that as not held would be a guess.
+ * Billboard gives no release date, so a country row carries the week it
+ * first charted instead, and says so rather than passing it off as a release.
  */
-function trendingHeldTag(t) {
+function chartDate(t) {
+  if (!t.release_date) return null;
+  const when = formatDate(t.release_date);
+  return isVideoKind(t.kind) ? when : `charting since ${when}`;
+}
+
+/**
+ * "Not in Plex" only when the row could actually be checked: a film or show
+ * needs a resolved Plex GUID, an album a resolved artist. Without one, a
+ * missing tick means "don't know", and labelling that as not held would be a
+ * guess. A single is never checked, since the library is read album by album.
+ */
+function heldTag(t) {
   if (t.in_library) return el('span', { class: 'tag held' }, '✓ In Plex');
-  // A song is never checked against the library, which is read album by album.
   if (t.kind === 'song') return null;
-  const checked = t.kind === 'movie' || t.kind === 'show' ? t.guid : t.mbid;
+  const checked = isVideoKind(t.kind) ? t.guid : t.mbid;
   return checked ? el('span', { class: 'tag not-held' }, 'Not in Plex') : null;
 }
 
 /** On watchlist, or Watched for music, once followed. */
 function trackedTag(t) {
   if (!t.tracked) return null;
-  const isVideo = t.kind === 'movie' || t.kind === 'show';
-  return el('span', { class: 'tag held' }, isVideo ? '✓ On watchlist' : '✓ Watched');
+  return el('span', { class: 'tag held' }, isVideoKind(t.kind) ? '✓ On watchlist' : '✓ Watched');
 }
 
 /**
  * A film or show goes onto the real Plex watchlist. Music has no Plex
  * equivalent, so the action is to watch the artist, as Suggestions does.
  */
-function trendingAction(t) {
-  const isVideo = t.kind === 'movie' || t.kind === 'show';
+function chartAction(t) {
+  const isVideo = isVideoKind(t.kind);
   // Already followed: the chip says so, and there is nothing left to press.
   if (t.tracked) return null;
   // With no resolved Plex key or MusicBrainz id there is nothing to add, so
@@ -290,45 +317,60 @@ function trendingAction(t) {
       title: isVideo ? t.title : t.subtitle,
     },
     onAdded: () => {
-      // The chart repeats artists and films heavily (the same artist or
-      // title can sit at several ranks), so marking only the clicked row
-      // would leave every other occurrence still offering the button.
+      // The charts repeat artists heavily, across both country charts too,
+      // so marking only the clicked row would leave every other occurrence
+      // still offering the button.
       for (const other of state.trending) {
         if (isVideo ? other.rating_key === t.rating_key : other.mbid === t.mbid) {
           other.tracked = true;
         }
       }
-      renderTrending();
+      renderAll();
     },
   });
 }
 
-$('#tr-filter').addEventListener('input', (e) => {
-  state.trFilters.q = e.target.value;
-  renderTrending();
+/* ------------------------------------------------------------- filters */
+
+for (const page of Object.values(PAGES)) {
+  const f = page.filters();
+  $(`#${page.prefix}-filter`).addEventListener('input', (e) => {
+    f.q = e.target.value;
+    renderPage(page);
+  });
+  $(`#${page.prefix}-held`).addEventListener('change', (e) => {
+    f.held = e.target.value;
+    renderPage(page);
+  });
+  $(`#${page.prefix}-catalogue`).addEventListener('change', (e) => {
+    f.catalogue = e.target.checked;
+    renderPage(page);
+  });
+  $(page.button).addEventListener('click', (e) => startBuild(page, e.currentTarget));
+}
+
+wireChips('#tr-chips', 'tr', () => state.trFilters.kinds, () => renderPage(PAGES.trending));
+
+// Remembered between visits, like the Artists filter.
+state.coFilters.singles = loadPref('co-singles', false, [true, false]);
+$('#co-singles').checked = state.coFilters.singles;
+$('#co-singles').addEventListener('change', (e) => {
+  state.coFilters.singles = e.target.checked;
+  savePref('co-singles', e.target.checked);
+  renderPage(PAGES.country);
 });
 
-$('#tr-held').addEventListener('change', (e) => {
-  state.trFilters.held = e.target.value;
-  renderTrending();
-});
-
-$('#tr-catalogue').addEventListener('change', (e) => {
-  state.trFilters.catalogue = e.target.checked;
-  renderTrending();
-});
-
-wireChips('#tr-chips', 'tr', () => state.trFilters.kinds, renderTrending);
+/* --------------------------------------------------------------- build */
 
 /**
- * Starts a rebuild, from the button at the top or the one in the notice. The
+ * Starts a rebuild of a page's charts, from its button or its notice. The
  * server may already be building by itself and answers with an error saying
  * so. That is not a failure, so the page simply follows the build under way.
  */
-async function startTrendingBuild(btn) {
+async function startBuild(page, btn) {
   btn.disabled = true;
   try {
-    await post('/api/trending/build', {});
+    await post('/api/trending/build', { kinds: page.kinds });
   } catch (err) {
     if (!/already/i.test(err.message)) {
       banner(err.message);
@@ -337,40 +379,44 @@ async function startTrendingBuild(btn) {
     }
   }
   state.trendingBuilding = true;
-  renderTrendingNotice();
+  renderAll();
   trendingPoll.start();
 }
 
-$('#trending-btn').addEventListener('click', (e) => startTrendingBuild(e.currentTarget));
+/** Kept between polls for the time-left estimate, one per strip. */
+const clocks = { tr: {}, co: {} };
 
-/** Kept between polls for the time-left estimate. */
-const trClock = {};
+/** Both pages show the one build, since either can start it. */
+function showBuild(p) {
+  for (const page of Object.values(PAGES)) {
+    const btn = $(page.button);
+    btn.disabled = Boolean(p?.running);
+    btn.textContent = p?.running ? 'Building…' : page.buttonLabel;
+    renderJobProgress($(`#${page.prefix}-progress`), p, clocks[page.prefix]);
+  }
+}
 
 async function pollTrending() {
   try {
     const p = await api('/api/trending/progress');
     const { running, message, ok } = p;
-    $('#trending-btn').disabled = running;
-    $('#trending-btn').textContent = running ? 'Building…' : 'Build trending';
+    showBuild(p);
     if (state.trendingBuilding !== running) {
       state.trendingBuilding = running;
-      renderTrendingNotice();
+      renderAll();
     }
-    renderJobProgress($('#tr-progress'), p, trClock);
-    // banner(), not #tr-summary: loadTrending() below re-renders the summary
-    // line straight after this, which would overwrite it in milliseconds and
-    // the finished message (in particular which chart failed and is showing
-    // stale data) would never actually be read. While running, the strip
-    // above the list carries the detail instead.
+    // banner(), not the summary line: loadTrending() below re-renders the
+    // summary straight after this, which would overwrite it in milliseconds
+    // and the finished message (in particular which chart failed and is
+    // showing stale data) would never actually be read. While running, the
+    // strip above the list carries the detail instead.
     if (!running && message) banner(message, ok === false ? undefined : 'ok');
     if (!running) loadTrending();
     return running;
   } catch {
-    $('#trending-btn').disabled = false;
-    $('#trending-btn').textContent = 'Build trending';
     state.trendingBuilding = false;
-    renderTrendingNotice();
-    renderJobProgress($('#tr-progress'), null, trClock);
+    showBuild(null);
+    renderAll();
     return false;
   }
 }

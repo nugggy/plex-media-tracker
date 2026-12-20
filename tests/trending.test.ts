@@ -6,95 +6,7 @@ import { join } from 'node:path';
 
 // Its own throwaway database, since importing trending opens one.
 process.env.PLEX_TRACKER_DATA_DIR = mkdtempSync(join(tmpdir(), 'pmt-trending-'));
-const { parseAppleChart, pickArtistMatch, mergeHidden, albumInLibrary } = await import('../src/trending.ts');
-
-/** An album entry. Apple gives albums a single link object. */
-const albumEntry = {
-  'im:name': { label: "That's Just Me" },
-  'im:artist': { label: 'Riley Green' },
-  'im:image': [
-    { label: 'https://is1-ssl.mzstatic.com/a/55x55bb.png', attributes: { height: '55' } },
-    { label: 'https://is1-ssl.mzstatic.com/a/170x170bb.png', attributes: { height: '170' } },
-  ],
-  'im:releaseDate': { label: '2026-09-18T00:00:00-07:00' },
-  id: { attributes: { 'im:id': '6770725355' } },
-  link: { attributes: { href: 'https://music.apple.com/us/album/thats-just-me/6770725355' } },
-};
-
-/** The same entry with its link given as an array, which Apple has also used. */
-const songEntry = {
-  ...albumEntry,
-  link: [{ attributes: { href: 'https://music.apple.com/us/album/last-thing/6812476961' } }],
-};
-
-const feed = (entries: unknown[]) => ({ feed: { entry: entries } });
-
-test('an album entry becomes a chart row', () => {
-  const rows = parseAppleChart(feed([albumEntry]), 'album');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0]!.title, "That's Just Me");
-  assert.equal(rows[0]!.subtitle, 'Riley Green');
-  assert.equal(rows[0]!.kind, 'album');
-});
-
-test('chart position is kept, counting from one', () => {
-  const rows = parseAppleChart(feed([albumEntry, songEntry]), 'album');
-  assert.deepEqual(rows.map((r) => r.rank), [1, 2]);
-});
-
-test('the release date is reduced to a plain calendar date', () => {
-  assert.equal(parseAppleChart(feed([albumEntry]), 'album')[0]!.release_date, '2026-09-18');
-});
-
-test('the largest artwork is chosen, not the first', () => {
-  assert.equal(
-    parseAppleChart(feed([albumEntry]), 'album')[0]!.thumb,
-    'https://is1-ssl.mzstatic.com/a/170x170bb.png',
-  );
-});
-
-test('artwork is chosen by height even when out of size order', () => {
-  const outOfOrder = {
-    ...albumEntry,
-    'im:image': [
-      { label: 'https://is1-ssl.mzstatic.com/a/170x170bb.png', attributes: { height: '170' } },
-      { label: 'https://is1-ssl.mzstatic.com/a/55x55bb.png', attributes: { height: '55' } },
-      { label: 'https://is1-ssl.mzstatic.com/a/100x100bb.png', attributes: { height: '100' } },
-    ],
-  };
-  assert.equal(
-    parseAppleChart(feed([outOfOrder]), 'album')[0]!.thumb,
-    'https://is1-ssl.mzstatic.com/a/170x170bb.png',
-  );
-});
-
-test('a link is read whether it arrives as an object or an array', () => {
-  const album = parseAppleChart(feed([albumEntry]), 'album')[0]!;
-  const song = parseAppleChart(feed([songEntry]), 'album')[0]!;
-  assert.equal(album.link, 'https://music.apple.com/us/album/thats-just-me/6770725355');
-  assert.equal(song.link, 'https://music.apple.com/us/album/last-thing/6812476961');
-});
-
-test('an entry with no title is skipped rather than throwing', () => {
-  assert.equal(parseAppleChart(feed([{ 'im:artist': { label: 'Someone' } }]), 'album').length, 0);
-});
-
-test('a feed with no entries yields nothing rather than throwing', () => {
-  assert.deepEqual(parseAppleChart({ feed: {} }, 'album'), []);
-  assert.deepEqual(parseAppleChart(null, 'album'), []);
-});
-
-test('missing id falls back to combining title and artist for stability', () => {
-  const noId = { ...albumEntry, id: undefined };
-  const rows = parseAppleChart(feed([noId]), 'album');
-  assert.equal(rows[0]!.id, "That's Just Me|Riley Green");
-});
-
-test('null elements in the array are skipped rather than throwing', () => {
-  const rows = parseAppleChart(feed([albumEntry, null, songEntry]), 'album');
-  assert.equal(rows.length, 2);
-  assert.deepEqual(rows.map((r) => r.title), ["That's Just Me", "That's Just Me"]);
-});
+const { pickArtistMatch, mergeHidden, albumInLibrary } = await import('../src/trending.ts');
 
 /* ------------------------------------------------------- artist resolution */
 
@@ -236,10 +148,10 @@ test('there is no singles chart any more, and stored single rows are cleared', a
 
 /* ------------------------------------------------------ Billboard top 40 */
 
-const { parseBillboardChart, leadArtist, songArtists } = await import('../src/trending.ts');
+const { parseBillboardChart, leadArtist, chartArtists } = await import('../src/trending.ts');
 
 /** One chart row, shaped like Billboard's page, artwork lazy-loaded or not. */
-function billboardRow(title: string, artists: string, art: string, lazy = false): string {
+function billboardRow(title: string, artists: string, art: string, lazy = false, debut = '2026-08-22'): string {
   const img = lazy
     ? `<img class="c-lazy-image__img" src="https://www.billboard.com/assets/lazyload-fallback.gif" data-lazy-src="${art}" alt="">`
     : `<img class="c-lazy-image__img" src="${art}" alt="">`;
@@ -247,7 +159,9 @@ function billboardRow(title: string, artists: string, art: string, lazy = false)
     <li><div>${img}</div></li>
     <li><ul><li><h3 id="title-of-a-story" class="c-title a-no-trucate"> ${title} </h3>
     <span class="c-label a-no-trucate"> ${artists} </span></li></ul></li></ul>
-    <div data-detail="1"><h3 id="" class="c-title">Debut Position</h3></div></div>`;
+    <div data-detail="1"><h3 id="" class="c-title">Debut Position</h3>
+    <h4 id="title-of-a-story" class="c-title">Debut Chart Date</h4>
+    <span><a href="https://www.billboard.com/charts/country-airplay/${debut}/">08/22/26</a></span></div></div>`;
 }
 
 const chartPage = [
@@ -265,8 +179,8 @@ const chartPage = [
   billboardRow('Say So', 'Dan + Shay', 'https://example.com/not-billboard.jpg'),
 ].join('\n');
 
-test('a Billboard chart page becomes ranked song rows', () => {
-  const rows = parseBillboardChart(`<html>${chartPage}</html>`);
+test('a Billboard chart page becomes ranked rows of the kind asked for', () => {
+  const rows = parseBillboardChart(`<html>${chartPage}</html>`, 'song');
   assert.deepEqual(
     rows.map((r) => [r.kind, r.rank, r.title, r.subtitle]),
     [
@@ -276,29 +190,42 @@ test('a Billboard chart page becomes ranked song rows', () => {
     ],
   );
   assert.equal(rows[0]!.link, 'https://www.billboard.com/charts/country-airplay/?rank=1');
+  const albums = parseBillboardChart(chartPage, 'album');
+  assert.equal(albums[0]!.kind, 'album');
+  assert.equal(albums[0]!.link, 'https://www.billboard.com/charts/country-albums/?rank=1');
+});
+
+test('the week a record first charted stands in for its release date', () => {
+  const page = billboardRow('Rudolph', 'Gene Autry', 'x', false, '2017-12-16');
+  assert.equal(parseBillboardChart(page, 'album')[0]!.release_date, '2017-12-16');
+});
+
+test('a row with no debut date has no date rather than a wrong one', () => {
+  const page = billboardRow('New', 'Someone', 'x').replace(/Debut Chart Date[\s\S]*?<\/a>/, '');
+  assert.equal(parseBillboardChart(page, 'album')[0]!.release_date, null);
 });
 
 test('lazy-loaded Billboard artwork is found, and artwork from anywhere else is dropped', () => {
-  const rows = parseBillboardChart(chartPage);
+  const rows = parseBillboardChart(chartPage, 'song');
   assert.equal(rows[1]!.thumb, 'https://charts-static.billboard.com/img/2026/03/zjk-180x180.jpg');
   assert.equal(rows[2]!.thumb, null);
 });
 
 test('the chart stops at the top 40', () => {
   const page = Array.from({ length: 60 }, (_, i) => billboardRow(`Song ${i + 1}`, 'Someone', 'x')).join('');
-  const rows = parseBillboardChart(page);
+  const rows = parseBillboardChart(page, 'album');
   assert.equal(rows.length, 40);
   assert.equal(rows[39]!.title, 'Song 40');
 });
 
 test('a page whose layout has changed gives no rows rather than wrong ones', () => {
-  assert.deepEqual(parseBillboardChart('<html><h3>Jaded</h3></html>'), []);
+  assert.deepEqual(parseBillboardChart('<html><h3>Jaded</h3></html>', 'song'), []);
 });
 
 test('a duet or feature is watched through its first artist, after trying the whole credit', () => {
   assert.equal(leadArtist('Koe Wetzel & Ella Langley'), 'Koe Wetzel');
   assert.equal(leadArtist('Morgan Wallen Featuring Tate McRae'), 'Morgan Wallen');
   assert.equal(leadArtist('Luke Combs'), 'Luke Combs');
-  assert.deepEqual(songArtists('Brooks & Dunn'), ['Brooks & Dunn', 'Brooks']);
-  assert.deepEqual(songArtists('Dan + Shay'), ['Dan + Shay']);
+  assert.deepEqual(chartArtists('Brooks & Dunn'), ['Brooks & Dunn', 'Brooks']);
+  assert.deepEqual(chartArtists('Dan + Shay'), ['Dan + Shay']);
 });

@@ -49,6 +49,7 @@ import {
   isSearchThumbHost,
 } from './search.ts';
 import { getDetails } from './details.ts';
+import { changelog } from './changelog.ts';
 import {
   nowPlaying,
   stopStream,
@@ -297,6 +298,7 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
         }
       : { out: 0, upcoming: 0 };
     send(res, 200, {
+      version: APP_VERSION,
       configured: store.isConfigured(),
       watchlist_enabled: watchlistOn,
       machine_id: store.getSetting('plex_machine_id') || null,
@@ -315,6 +317,10 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
       progress: getProgress(),
       scans: store.recentScans(),
     });
+  },
+
+  'GET /api/changelog': async (req, res, url) => {
+    send(res, 200, { version: APP_VERSION, releases: changelog() });
   },
 
   'GET /api/releases': async (req, res, url) => {
@@ -607,9 +613,16 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
 
   'POST /api/trending/build': async (req, res, url) => {
     if (trendingJob.progress().running) return bad(res, 'Trending is already being built.');
+    // Each page rebuilds only its own charts: Trending the films and shows,
+    // Country the two Billboard charts. Anything unrecognised is dropped, and
+    // a request naming nothing rebuilds everything.
+    const body = await readJson(req);
+    const asked = Array.isArray(body.kinds)
+      ? ALL_TRENDING_KINDS.filter((k) => (body.kinds as unknown[]).includes(k))
+      : [];
     // Not awaited: a build takes minutes, dominated by MusicBrainz at one
     // request a second, so the page polls /api/trending/progress instead.
-    startTrendingBuild(ALL_TRENDING_KINDS);
+    startTrendingBuild(asked.length ? asked : ALL_TRENDING_KINDS);
     send(res, 202, { started: true });
   },
 
@@ -1010,7 +1023,7 @@ async function fetchWithCheckedRedirects(
 /**
  * Artwork is fetched server side so the Plex token never reaches the page.
  * Artist images come from the local server, posters from plex.tv, and chart
- * artwork comes straight from Apple or TMDB behind the allowlist above.
+ * artwork comes straight from Billboard or TMDB behind the allowlist above.
  */
 async function proxyThumb(
   res: ServerResponse,

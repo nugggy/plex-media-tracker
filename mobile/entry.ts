@@ -58,6 +58,8 @@ document.addEventListener('visibilitychange', () => {
   hasToken: () => client.hasToken(),
   setToken: (token: string | null) => client.setToken(token),
   openSignIn: (url: string) => Links.openPlexSignIn({ url }),
+  /** The installed app's own version, shown beside the server's when they differ. */
+  appVersion: APP_VERSION,
 };
 
 /**
