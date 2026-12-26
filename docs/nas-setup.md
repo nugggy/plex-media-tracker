@@ -100,6 +100,12 @@ the actions menu beside `plex-media-tracker`, and choose Recreate, then Update.
 The compose file says `pull_policy: always`, so this fetches the newest image.
 The database lives in the `data` folder, so nothing is lost.
 
+From the PC, `bash scripts/update-nas.sh` does the same over SSH and waits until
+the NAS reports the version in `package.json`. It needs SSH turned on in QTS,
+home folders turned on (Control Panel, Users, Advanced Settings, Home Folder) so
+the key is kept on the data drive, and a `qnap` entry in `~/.ssh/config` with a
+key in `~/.ssh/authorized_keys` on the NAS.
+
 Update the NAS before the phone, since a newer phone app may expect the newer
 server.
 
