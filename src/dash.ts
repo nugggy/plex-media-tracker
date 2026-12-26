@@ -173,6 +173,9 @@ export interface HistorySummary {
 
 const KIND_LABEL: Record<string, string> = { movie: 'Films', episode: 'Episodes', track: 'Music' };
 
+/** Enough recent plays for the dashboard to filter by user, type and device. */
+const RECENT_LIMIT = 500;
+
 export function parseHistory(
   rows: RawItem[],
   accounts: Map<number, string>,
@@ -212,7 +215,7 @@ export function summariseHistory(plays: Play[], days: number, truncated = false)
     top_users: rank(plays.map((p) => p.user)),
     top_platforms: rank(plays.map((p) => p.platform)),
     by_kind: rank(plays.map((p) => KIND_LABEL[p.kind] ?? 'Other')),
-    recent: sorted.slice(0, 25),
+    recent: sorted.slice(0, RECENT_LIMIT),
     truncated,
   };
 }

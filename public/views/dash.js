@@ -222,31 +222,105 @@ async function loadHistory() {
       tile('Users', count(h.users), 'who pressed play'),
     );
     [h.top_titles, h.top_users, h.top_platforms, h.by_kind].forEach((rows, i) => rankList(lists[i], rows));
-    releaseArtwork(recent);
-    recent.replaceChildren(
-      ...(h.recent.length
-        ? h.recent.map((p) =>
-            el(
-              'div',
-              { class: 'play-row' },
-              artwork(p.thumb, p.title, true),
-              el(
-                'div',
-                { class: 'play-main' },
-                el('div', { class: 'play-title' }, p.title),
-                el('div', { class: 'artist-sub' }, [p.subtitle, p.user, p.platform].filter(Boolean).join(' · ')),
-              ),
-              el('time', { class: 'muted small play-when' }, playedWhen(p.viewed_at)),
-            ),
-          )
-        : [el('div', { class: 'empty' }, el('strong', {}, 'No plays'), 'Nothing was watched or listened to in this period.')]),
-    );
+    plays = h.recent;
+    fillPlayFilters();
+    shown = PAGE;
+    renderPlays();
   } catch (err) {
+    plays = [];
     $('#hist-tiles').replaceChildren();
+    $('#play-summary').textContent = '';
+    $('#play-more').hidden = true;
     for (const id of lists) $(id).replaceChildren();
     dashError(recent, err);
   }
 }
+
+/* ----------------------------------------------------------- recent plays */
+
+const PAGE = 50;
+const KIND_NAME = { movie: 'Films', episode: 'Episodes', track: 'Music' };
+let plays = [];
+let shown = PAGE;
+
+/** Rebuilds a filter's options from the plays loaded, keeping the choice if it is still there. */
+function fillSelect(sel, all, values) {
+  const node = $(sel);
+  const keep = node.value;
+  node.replaceChildren(
+    el('option', { value: '' }, all),
+    ...values.map(([value, label]) => el('option', { value }, label)),
+  );
+  node.value = values.some(([v]) => v === keep) ? keep : '';
+}
+
+function fillPlayFilters() {
+  const distinct = (key) => [...new Set(plays.map((p) => p[key]))].sort((a, b) => a.localeCompare(b));
+  fillSelect('#play-user', 'All users', distinct('user').map((u) => [u, u]));
+  fillSelect('#play-kind', 'All types', distinct('kind').map((k) => [k, KIND_NAME[k] ?? 'Other']));
+  fillSelect('#play-platform', 'All devices', distinct('platform').map((d) => [d, d]));
+}
+
+function filteredPlays() {
+  const q = $('#play-filter').value.trim().toLowerCase();
+  const user = $('#play-user').value;
+  const kind = $('#play-kind').value;
+  const platform = $('#play-platform').value;
+  return plays.filter(
+    (p) =>
+      (!user || p.user === user) &&
+      (!kind || p.kind === kind) &&
+      (!platform || p.platform === platform) &&
+      (!q || `${p.title} ${p.subtitle} ${p.group}`.toLowerCase().includes(q)),
+  );
+}
+
+function renderPlays() {
+  const recent = $('#hist-recent');
+  const matches = filteredPlays();
+  const filtering = matches.length !== plays.length;
+  $('#play-summary').textContent = !plays.length
+    ? ''
+    : filtering
+      ? `${count(matches.length)} of ${plural(plays.length, 'play')} match`
+      : `The latest ${plural(plays.length, 'play')}`;
+  releaseArtwork(recent);
+  recent.replaceChildren(
+    ...(matches.length
+      ? matches.slice(0, shown).map(playRow)
+      : plays.length
+        ? [el('div', { class: 'empty' }, el('strong', {}, 'No matches'), 'No recent plays fit these filters.')]
+        : [el('div', { class: 'empty' }, el('strong', {}, 'No plays'), 'Nothing was watched or listened to in this period.')]),
+  );
+  $('#play-more').hidden = matches.length <= shown;
+}
+
+function playRow(p) {
+  return el(
+    'div',
+    { class: 'play-row' },
+    artwork(p.thumb, p.title, true),
+    el(
+      'div',
+      { class: 'play-main' },
+      el('div', { class: 'play-title' }, p.title),
+      el('div', { class: 'artist-sub' }, [p.subtitle, p.user, p.platform].filter(Boolean).join(' · ')),
+    ),
+    el('time', { class: 'muted small play-when' }, playedWhen(p.viewed_at)),
+  );
+}
+
+function refilter() {
+  shown = PAGE;
+  renderPlays();
+}
+
+$('#play-filter').addEventListener('input', refilter);
+for (const id of ['#play-user', '#play-kind', '#play-platform']) $(id).addEventListener('change', refilter);
+$('#play-more').addEventListener('click', () => {
+  shown += PAGE;
+  renderPlays();
+});
 
 function playedWhen(unix) {
   return new Date(unix * 1000).toLocaleString('en-AU', {

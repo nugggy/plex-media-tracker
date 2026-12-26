@@ -1682,6 +1682,9 @@ legend {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.play-more {
+  margin-top: 10px;
+}
 
 /* ---------------------------------------------------------------- lyrics */
 

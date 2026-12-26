@@ -4,6 +4,14 @@ Every release of Plex Media Tracker, newest first, with the date it came out
 in Sydney. The app's What's new page is built from this file, so each release
 needs an entry here before it is tagged.
 
+## 2.1.3 (26 December 2026)
+
+- Recent plays on the dashboard can be filtered. Search by title, show or
+  artist, and narrow the list to one user, one type (films, episodes or
+  music) or one device. A line under the filters says how many plays match.
+- Recent plays now covers up to the latest 500 plays in the chosen period,
+  not just 25, shown 50 at a time with a Show more button.
+
 ## 2.1.2 (20 December 2026)
 
 - The NAS image builds again. 2.1.1's image left out the changelog file and

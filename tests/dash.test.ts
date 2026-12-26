@@ -86,6 +86,17 @@ test('history groups episodes under their show and ranks by plays', () => {
   assert.equal(h.recent[0].subtitle, 'E1');
 });
 
+test('recent plays keep enough history to filter, newest first', () => {
+  const plays = parseHistory(
+    Array.from({ length: 600 }, (_, i) => ({ type: 'movie', title: `Film ${i}`, viewedAt: i })),
+    new Map(),
+    new Map(),
+  );
+  const h = summariseHistory(plays, 30);
+  assert.equal(h.recent.length, 500);
+  assert.equal(h.recent[0].title, 'Film 599');
+});
+
 test('a recently added season is named after its show', () => {
   const [a] = parseRecentlyAdded({
     MediaContainer: {
