@@ -498,6 +498,7 @@ function itemCard(r, isNew, dismissed) {
       ),
       linkButton(r.plex_link, 'Open in Plex') ??
         linkButton(r.link, r.source === 'music' ? 'MusicBrainz' : 'Plex'),
+      dismissed ? null : removeFromWatchlistButton(r),
       (() => {
         const targets = r.isGroup ? r.episodes : [r];
         // Each row is its own request, so one failing part way through a run
@@ -557,6 +558,29 @@ function itemCard(r, isNew, dismissed) {
     ),
   );
   return card;
+}
+
+/**
+ * Takes the film or show behind an Out now or Coming soon row off the Plex
+ * watchlist. An episode, or a run of them, belongs to its show, so it is the
+ * show that goes. Music rows have no watchlist entry and get no button, and
+ * neither do dismissed rows. The Watchlist tab can put it back, which the
+ * banner says.
+ */
+function removeFromWatchlistButton(r) {
+  const key = r.source === 'watchlist' ? r.id : r.source === 'episode' ? r.group : null;
+  if (!key) return null;
+  return confirmingButton(
+    'Remove',
+    'Remove from watchlist?',
+    async () => {
+      await post('/api/watchlist/remove', { rating_key: key });
+      banner(`${r.title} removed from your Plex watchlist. Undo it on the Watchlist tab.`, 'ok');
+      loadReleases();
+      refreshState();
+    },
+    'Removing…',
+  );
 }
 
 /**
