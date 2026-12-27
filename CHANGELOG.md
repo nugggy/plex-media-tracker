@@ -4,6 +4,14 @@ Every release of Plex Media Tracker, newest first, with the date it came out
 in Sydney. The app's What's new page is built from this file, so each release
 needs an entry here before it is tagged.
 
+## 2.1.5 (28 December 2026)
+
+- Missing episodes no longer lists episodes that don't exist. Plex sometimes
+  shows a placeholder for an episode that hasn't been announced, such as
+  "Episode 11". When TVMaze carries the show but has never heard of that
+  episode, it isn't counted as aired. Episodes you have dismissed are left
+  off the list too.
+
 ## 2.1.4 (26 December 2026)
 
 - Films and shows on Out now and Coming soon have a Remove button that takes

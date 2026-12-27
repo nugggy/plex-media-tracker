@@ -131,6 +131,9 @@ export function missingEpisodes(): MissingRun[] {
   }
 
   // Episodes the watchlist says have aired but that are not on the server.
+  // Dismissed ones are left out. So is an estimated date for a show TVMaze
+  // carries: TVMaze has every real episode of that show, so one it has never
+  // heard of is a Plex placeholder ("Episode 11"), not something that aired.
   const aired = db
     .prepare(
       `SELECT w.guid AS show_guid, e.show_title AS title, e.season, e.episode, g.rating_key
@@ -139,6 +142,10 @@ export function missingEpisodes(): MissingRun[] {
        LEFT JOIN library_guids g ON g.guid = w.guid
        WHERE w.state = 'listed' AND e.air_date IS NOT NULL AND e.air_date <= ?
          AND e.season IS NOT NULL AND e.episode IS NOT NULL
+         AND e.dismissed = 0
+         AND NOT (e.air_source = 'estimated'
+                  AND EXISTS (SELECT 1 FROM episodes t
+                              WHERE t.show_key = e.show_key AND t.air_source = 'tvmaze'))
          AND w.guid IN (SELECT DISTINCT show_guid FROM local_episodes)
          AND NOT EXISTS (SELECT 1 FROM local_episodes le
                          WHERE le.show_guid = w.guid AND le.season = e.season
