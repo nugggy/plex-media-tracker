@@ -58,10 +58,12 @@ export const state = {
   // Country opens on the whole top 40: most of a country chart is records more
   // than a year old, so hiding catalogue would leave a handful.
   coFilters: { q: '', catalogue: true, held: 'all', singles: false },
-  searchKinds: new Set(['movie', 'show', 'artist']),
+  searchKinds: new Set(['movie', 'show', 'artist', 'person']),
   searchHits: [],
   searchNotes: [],
   searchBusy: false,
+  // The person whose films and shows are open in place of the results, or null.
+  searchPerson: null,
   gaps: null,
   library: null,
   machineId: null,

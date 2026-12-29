@@ -337,21 +337,23 @@
         <div class="panel-head">
           <p class="muted">
             Search Plex and MusicBrainz, then add a film or show to your Plex watchlist, or start
-            watching an artist you do not own yet.
+            watching an artist you do not own yet. Look up an actor to see the films and shows
+            they are in.
           </p>
         </div>
         <div class="filters">
           <input
             type="search"
-            id="search-box" aria-label="Film, show or artist"
+            id="search-box" aria-label="Film, show, artist or actor"
             class="input search"
-            placeholder="Film, show or artist"
+            placeholder="Film, show, artist or actor"
             autocomplete="off"
           />
           <div class="chips" id="search-chips" role="group" aria-label="What to search">
             <button type="button" class="chip is-on" data-sk="movie" aria-pressed="true">Films</button>
             <button type="button" class="chip is-on" data-sk="show" aria-pressed="true">Shows</button>
             <button type="button" class="chip is-on" data-sk="artist" aria-pressed="true">Artists</button>
+            <button type="button" class="chip is-on" data-sk="person" aria-pressed="true">People</button>
           </div>
           <button type="button" class="btn btn-primary" id="search-go">Search</button>
         </div>

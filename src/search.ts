@@ -4,7 +4,7 @@
  *
  * Films and shows come from Plex Discover, the same source the watchlist uses,
  * so adding one is a direct call with no identity matching. Artists come from
- * MusicBrainz.
+ * MusicBrainz, and actors and their films and shows from TMDB.
  */
 import * as store from './db.ts';
 import { db } from './db.ts';
@@ -16,7 +16,7 @@ import { nowIso } from './dates.ts';
 const DISCOVER = 'https://discover.provider.plex.tv';
 
 export interface SearchHit {
-  kind: 'movie' | 'show' | 'artist';
+  kind: 'movie' | 'show' | 'artist' | 'person';
   id: string;
   title: string;
   subtitle: string;
@@ -203,6 +203,209 @@ function artistSearch(query: string): Promise<SearchHit[]> {
   );
 }
 
+/* ------------------------------------------------------------------ people */
+
+/*
+ * Actors and the films and shows they are in. Plex Discover has no documented
+ * way to ask for a person's work, so this comes from TMDB, which means it needs
+ * the same free key as trending films. Each credit is a TMDB title, not a
+ * Discover key, so it is matched to Discover only when someone adds it or asks
+ * for its details, rather than costing a Plex call for every line of a long
+ * filmography.
+ */
+
+const TMDB = 'https://api.themoviedb.org/3';
+const TMDB_PROFILE = 'https://image.tmdb.org/t/p/w185';
+const TMDB_POSTER = 'https://image.tmdb.org/t/p/w342';
+
+/** Enough to find the one you meant without burying the films and shows. */
+const MAX_PEOPLE = 6;
+
+/**
+ * Talk and news shows. An actor's guest spots on them run to dozens, every one
+ * as "Self", and none is something anyone means by what an actor is in.
+ */
+const SKIPPED_TV_GENRES = new Set([10763, 10767]);
+
+interface RawPerson {
+  id?: number;
+  name?: string;
+  known_for_department?: string;
+  profile_path?: string | null;
+  known_for?: { title?: string; name?: string }[];
+}
+
+/** One page of TMDB's person search, as search hits. */
+export function parsePeople(raw: unknown): SearchHit[] {
+  const results = (raw as { results?: RawPerson[] })?.results ?? [];
+  return results
+    .filter((p) => p.id && p.name)
+    .slice(0, MAX_PEOPLE)
+    .map((p) => {
+      const known = (p.known_for ?? [])
+        .map((k) => k.title ?? k.name)
+        .filter(Boolean)
+        .slice(0, 3);
+      const role = p.known_for_department === 'Acting' ? 'Actor' : p.known_for_department || 'Person';
+      return {
+        kind: 'person' as const,
+        id: String(p.id),
+        title: p.name!,
+        subtitle: known.length ? `${role} · ${known.join(', ')}` : role,
+        year: null,
+        thumb: p.profile_path ? `${TMDB_PROFILE}${p.profile_path}` : null,
+        tracked: false,
+        in_library: false,
+      };
+    });
+}
+
+async function tmdbJson(path: string, key: string): Promise<unknown> {
+  const sep = path.includes('?') ? '&' : '?';
+  const res = await fetch(`${TMDB}${path}${sep}api_key=${encodeURIComponent(key)}`, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (res.status === 401) throw new Error('TMDB rejected the API key. Check it in Settings.');
+  if (!res.ok) throw new Error(`TMDB returned HTTP ${res.status}`);
+  return res.json();
+}
+
+async function peopleSearch(query: string, key: string): Promise<SearchHit[]> {
+  return parsePeople(
+    await tmdbJson(`/search/person?query=${encodeURIComponent(query)}&include_adult=false`, key),
+  );
+}
+
+/** A film or show someone is in. `id` is the TMDB id, not a Discover key. */
+export interface Credit {
+  kind: 'movie' | 'show';
+  tmdb_id: string;
+  title: string;
+  year: number | null;
+  /** Who they play, or their job when they are crew. */
+  role: string;
+  episodes: number | null;
+  thumb: string | null;
+  tracked: boolean;
+  in_library: boolean;
+}
+
+interface RawCredit {
+  id?: number;
+  media_type?: string;
+  title?: string;
+  name?: string;
+  release_date?: string;
+  first_air_date?: string;
+  character?: string;
+  job?: string;
+  episode_count?: number;
+  poster_path?: string | null;
+  genre_ids?: number[];
+}
+
+/**
+ * A person's combined credits, one line per title. An actor who played two
+ * parts in one film, or appears and also directs, gets one line with both.
+ * Crew credits only count for someone with no acting work at all, so a
+ * director's page is not empty, but an actor's is not padded with producer
+ * credits. Newest first, with anything still undated (usually announced and
+ * not yet out) at the top.
+ */
+export function parseCredits(raw: unknown): Omit<Credit, 'tracked' | 'in_library'>[] {
+  const data = raw as { cast?: RawCredit[]; crew?: RawCredit[] };
+  const cast = data?.cast ?? [];
+  const source = cast.length ? cast : (data?.crew ?? []);
+
+  const byTitle = new Map<string, Omit<Credit, 'tracked' | 'in_library'>>();
+  for (const c of source) {
+    const kind = c.media_type === 'movie' ? 'movie' : c.media_type === 'tv' ? 'show' : null;
+    const title = c.title ?? c.name;
+    if (!kind || !c.id || !title) continue;
+    if (kind === 'show' && (c.genre_ids ?? []).some((g) => SKIPPED_TV_GENRES.has(g))) continue;
+
+    const key = `${kind}:${c.id}`;
+    const role = (c.character ?? c.job ?? '').trim();
+    const existing = byTitle.get(key);
+    if (existing) {
+      if (role && !existing.role.split(' / ').includes(role)) {
+        existing.role = existing.role ? `${existing.role} / ${role}` : role;
+      }
+      continue;
+    }
+    const date = (c.release_date ?? c.first_air_date ?? '').slice(0, 4);
+    byTitle.set(key, {
+      kind,
+      tmdb_id: String(c.id),
+      title,
+      year: /^\d{4}$/.test(date) ? Number(date) : null,
+      role,
+      episodes: kind === 'show' && typeof c.episode_count === 'number' ? c.episode_count : null,
+      thumb: c.poster_path ? `${TMDB_POSTER}${c.poster_path}` : null,
+    });
+  }
+
+  return [...byTitle.values()].sort((a, b) => (b.year ?? 9999) - (a.year ?? 9999));
+}
+
+/**
+ * Whether a credit is already on the watchlist or in Plex. Both are known by
+ * Plex key, not TMDB id, so this goes by title and year, with the same one year
+ * of slack the chart matching allows. It only sets a label, so a rare wrong
+ * guess costs nothing; the real match happens when something is added.
+ */
+function markHeld(credits: Omit<Credit, 'tracked' | 'in_library'>[]): Credit[] {
+  type Row = { type: string; title: string; year: number | null };
+  const index = (rows: Row[]): Map<string, (number | null)[]> => {
+    const map = new Map<string, (number | null)[]>();
+    for (const r of rows) {
+      const k = `${r.type}:${foldTitle(r.title ?? '')}`;
+      map.set(k, [...(map.get(k) ?? []), r.year]);
+    }
+    return map;
+  };
+  const listed = index(
+    db
+      .prepare("SELECT type, title, year FROM watchlist_items WHERE state = 'listed'")
+      .all() as Row[],
+  );
+  const held = index(db.prepare('SELECT type, title, year FROM library_guids').all() as Row[]);
+
+  const has = (map: Map<string, (number | null)[]>, c: { kind: string; title: string; year: number | null }) =>
+    (map.get(`${c.kind}:${foldTitle(c.title)}`) ?? []).some(
+      (y) => y === null || c.year === null || Math.abs(y - c.year) <= 1,
+    );
+
+  return credits.map((c) => ({ ...c, tracked: has(listed, c), in_library: has(held, c) }));
+}
+
+export interface PersonResponse {
+  name: string;
+  credits: Credit[];
+}
+
+export async function personCredits(personId: string): Promise<PersonResponse> {
+  const key = store.getSetting('tmdb_api_key').trim();
+  if (!key) throw new Error('Looking up people needs a free TMDB key in Settings.');
+  const [person, credits] = await Promise.all([
+    tmdbJson(`/person/${personId}`, key) as Promise<{ name?: string }>,
+    tmdbJson(`/person/${personId}/combined_credits`, key),
+  ]);
+  return { name: person.name ?? '', credits: markHeld(parseCredits(credits)) };
+}
+
+/** The Discover key for a credit, so it can be added or looked up like any search hit. */
+export async function matchCredit(
+  kind: 'movie' | 'show',
+  title: string,
+  year: number | null,
+): Promise<string | null> {
+  const token = store.getSetting('plex_token');
+  if (!token) throw new Error('No Plex token stored.');
+  return (await findDiscoverMatch(title, year, token, kind))?.ratingKey ?? null;
+}
+
 /* ------------------------------------------------------------------ search */
 
 export interface SearchResponse {
@@ -233,6 +436,19 @@ export async function search(query: string, kinds: Set<string>): Promise<SearchR
         return [];
       }),
     );
+  }
+  if (kinds.has('person')) {
+    const key = store.getSetting('tmdb_api_key').trim();
+    if (!key) {
+      response.notes.push('Searching for people needs a free TMDB key in Settings.');
+    } else {
+      jobs.push(
+        peopleSearch(q, key).catch((err: Error) => {
+          response.notes.push(`People search failed: ${err.message}`);
+          return [];
+        }),
+      );
+    }
   }
 
   for (const batch of await Promise.all(jobs)) response.hits.push(...batch);

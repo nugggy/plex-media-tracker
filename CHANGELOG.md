@@ -4,6 +4,14 @@ Every release of Plex Media Tracker, newest first, with the date it came out
 in Sydney. The app's What's new page is built from this file, so each release
 needs an entry here before it is tagged.
 
+## 2.1.6 (30 December 2026)
+
+- Search on Discover finds actors. Turn on People, then press Films and
+  shows on a person to see what they are in, newest first, with who they
+  play. Add any of them to your watchlist or open their details from there.
+  The Films and Shows chips narrow the list. Talk and news show appearances
+  are left off. This needs the free TMDB key in Settings.
+
 ## 2.1.5 (28 December 2026)
 
 - Missing episodes no longer lists episodes that don't exist. Plex sometimes

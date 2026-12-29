@@ -17,6 +17,7 @@ import {
 /* ---------------------------------------------------------------- search */
 
 async function runSearch() {
+  state.searchPerson = null;
   const q = $('#search-box').value.trim();
   if (q.length < 2) {
     // Anything still on its way is for an older question.
@@ -31,7 +32,7 @@ async function runSearch() {
     latest('search');
     state.searchBusy = false;
     state.searchHits = [];
-    state.searchNotes = ['Turn on at least one of Films, Shows or Artists.'];
+    state.searchNotes = ['Turn on at least one of Films, Shows, Artists or People.'];
     renderSearch();
     return;
   }
@@ -55,6 +56,10 @@ async function runSearch() {
 }
 
 export function renderSearch() {
+  if (state.searchPerson) {
+    renderPerson();
+    return;
+  }
   const list = $('#search-results');
   $('#search-summary').textContent = state.searchBusy
     ? 'Searching…'
@@ -73,12 +78,108 @@ export function renderSearch() {
         'div',
         { class: 'empty' },
         el('strong', {}, 'Nothing searched yet'),
-        'Look up a film, show or artist, then add it without leaving the app.',
+        'Look up a film, show, artist or actor, then add it without leaving the app.',
       ),
     );
     return;
   }
   for (const hit of state.searchHits) list.append(searchCard(hit));
+}
+
+/* ---------------------------------------------------------------- people */
+
+/**
+ * A person's films and shows take the place of the results until Back is
+ * pressed or another search is run. The results themselves are kept, so Back
+ * returns to them without asking again.
+ */
+async function openPerson(hit) {
+  const current = latest('search');
+  state.searchPerson = { id: hit.id, name: hit.title, busy: true, credits: [], error: null };
+  renderSearch();
+  try {
+    const r = await api(`/api/search/person?id=${encodeURIComponent(hit.id)}`);
+    if (!current()) return;
+    state.searchPerson.name = r.name || hit.title;
+    state.searchPerson.credits = r.credits.map(creditHit);
+  } catch (err) {
+    if (!current()) return;
+    state.searchPerson.error = err.message;
+  }
+  state.searchPerson.busy = false;
+  renderSearch();
+}
+
+function closePerson() {
+  latest('search');
+  state.searchPerson = null;
+  renderSearch();
+}
+
+/** Credits narrowed by the Films and Shows chips. With both off, nothing is hidden. */
+function visibleCredits(credits) {
+  const kinds = state.searchKinds;
+  if (!kinds.has('movie') && !kinds.has('show')) return credits;
+  return credits.filter((c) => kinds.has(c.kind));
+}
+
+/** A credit, shaped like a search hit. Its Plex key is found when it is first needed. */
+function creditHit(c) {
+  const what = c.kind === 'movie' ? 'Film' : 'Show';
+  const episodes = c.episodes ? `, ${plural(c.episodes, 'episode')}` : '';
+  return {
+    ...c,
+    id: null,
+    subtitle: c.role ? `as ${c.role}${episodes}` : `${what}${episodes}`,
+  };
+}
+
+function renderPerson() {
+  const p = state.searchPerson;
+  const list = $('#search-results');
+  const shown = visibleCredits(p.credits);
+  $('#search-summary').textContent = p.busy
+    ? `Finding films and shows with ${p.name}…`
+    : `${p.name}, ${shown.length} ${shown.length === 1 ? 'film or show' : 'films and shows'}`;
+
+  releaseArtwork(list);
+  list.replaceChildren(
+    el(
+      'div',
+      { class: 'card-actions' },
+      el('button', { class: 'btn btn-tiny', onclick: closePerson }, '← Back to results'),
+    ),
+  );
+  if (p.error) list.append(el('div', { class: 'banner' }, p.error));
+  if (p.busy || p.error) return;
+
+  if (shown.length === 0) {
+    list.append(
+      el(
+        'div',
+        { class: 'empty' },
+        el('strong', {}, 'Nothing listed'),
+        p.credits.length
+          ? 'Turn Films or Shows back on to see the rest.'
+          : `TMDB lists no films or shows for ${p.name}.`,
+      ),
+    );
+    return;
+  }
+  for (const hit of shown) list.append(searchCard(hit));
+}
+
+/**
+ * The Discover key for a credit from a person's page. Asked for once, then
+ * kept on the hit, so Details and Add do not both go looking.
+ */
+async function ensureKey(hit) {
+  if (hit.id) return hit.id;
+  const params = new URLSearchParams({ kind: hit.kind, title: hit.title });
+  if (hit.year) params.set('year', String(hit.year));
+  const r = await api(`/api/search/match?${params}`);
+  hit.id = r.id;
+  return r.id;
 }
 
 /**
@@ -97,7 +198,7 @@ async function toggleDetails(hit, card) {
   card.append(holder);
 
   try {
-    const params = new URLSearchParams({ kind: hit.kind, id: hit.id });
+    const params = new URLSearchParams({ kind: hit.kind, id: await ensureKey(hit) });
     const d = await api(`/api/search/details?${params}`);
     holder.replaceChildren(...detailBody(d));
   } catch (err) {
@@ -145,10 +246,44 @@ function detailBody(d) {
   ].filter(Boolean);
 }
 
+/** People and their credits carry TMDB pictures; everything else is a Discover path. */
+function thumbSrc(thumb) {
+  return thumb.startsWith('https://image.tmdb.org/')
+    ? `/thumb?url=${encodeURIComponent(thumb)}`
+    : `/thumb?t=${encodeURIComponent(thumb)}`;
+}
+
+function personCard(hit) {
+  const card = el('article', { class: 'card' });
+  card.append(
+    hit.thumb
+      ? artwork(thumbSrc(hit.thumb), hit.title)
+      : el('div', { class: 'art art-fallback' }, (hit.title || '?').charAt(0).toUpperCase()),
+    el(
+      'div',
+      {},
+      el('p', { class: 'card-title' }, hit.title),
+      el('p', { class: 'card-artist' }, hit.subtitle),
+      el('div', { class: 'card-meta' }, el('span', { class: 'tag' }, 'person')),
+    ),
+    el(
+      'div',
+      { class: 'card-actions' },
+      el(
+        'button',
+        { class: 'btn btn-tiny btn-primary', onclick: () => openPerson(hit) },
+        'Films and shows',
+      ),
+    ),
+  );
+  return card;
+}
+
 function searchCard(hit) {
+  if (hit.kind === 'person') return personCard(hit);
   const card = el('article', { class: 'card' });
   const thumb = hit.thumb
-    ? artwork(`/thumb?t=${encodeURIComponent(hit.thumb)}`, hit.title)
+    ? artwork(thumbSrc(hit.thumb), hit.title)
     : el('div', { class: 'art art-fallback' }, (hit.title || '?').charAt(0).toUpperCase());
 
   const action = hit.tracked
@@ -159,7 +294,7 @@ function searchCard(hit) {
       )
     : addToWatchlistButton({
         label: hit.kind === 'artist' ? 'Watch artist' : 'Add to watchlist',
-        payload: { kind: hit.kind, id: hit.id, title: hit.title },
+        payload: async () => ({ kind: hit.kind, id: await ensureKey(hit), title: hit.title }),
         onAdded: () => {
           hit.tracked = true;
           renderSearch();
@@ -219,4 +354,7 @@ $('#search-box').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') runSearch();
 });
 
-wireChips('#search-chips', 'sk', () => state.searchKinds);
+// On a person's page the Films and Shows chips narrow their credits straight away.
+wireChips('#search-chips', 'sk', () => state.searchKinds, () => {
+  if (state.searchPerson) renderSearch();
+});

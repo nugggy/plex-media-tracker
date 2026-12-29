@@ -112,6 +112,7 @@ test('Plex keys that could reach another path are refused before Plex is asked',
     post('/api/watchlist/restore', { rating_key: '../x' }),
     post('/api/search/add', { kind: 'movie', id: 'a/b' }),
     route('GET', u('/api/search/details?kind=movie&id=..%2F..')),
+    route('GET', u('/api/search/person?id=1%2F..%2F..%2Fmovie')),
     post('/api/settings', { plex_section: '1/../2' }),
   ];
   for (const r of await Promise.all(refused)) {
@@ -128,6 +129,8 @@ test('missing required fields are a 400 with a message', async () => {
     post('/api/suggestions/hide', { kind: 'artist' }),
     route('GET', u('/api/lyrics/tracks')),
     route('GET', u('/api/search/details?kind=artist&id=abc')),
+    route('GET', u('/api/search/match?kind=movie')),
+    route('GET', u('/api/search/match?kind=artist&title=x')),
     post('/api/refresh', { job: 'everything' }),
   ])) {
     assert.equal(r.status, 400);

@@ -47,6 +47,8 @@ import {
   untrackArtist,
   searchThumbUrl,
   isSearchThumbHost,
+  personCredits,
+  matchCredit,
 } from './search.ts';
 import { getDetails } from './details.ts';
 import { changelog } from './changelog.ts';
@@ -537,6 +539,25 @@ export const ROUTES: Readonly<Record<string, RouteHandler>> = {
     }
     if (!isDiscoverKey(id)) return bad(res, 'That is not a film or show key.');
     send(res, 200, await getDetails(kind, id));
+  },
+
+  'GET /api/search/person': async (req, res, url) => {
+    const id = url.searchParams.get('id') ?? '';
+    // A TMDB person id is a plain number, and it goes into a TMDB path.
+    if (!isPlexKey(id)) return bad(res, 'That is not a person id.');
+    send(res, 200, await personCredits(id));
+  },
+
+  'GET /api/search/match': async (req, res, url) => {
+    const kind = url.searchParams.get('kind') ?? '';
+    const title = (url.searchParams.get('title') ?? '').trim();
+    const rawYear = url.searchParams.get('year');
+    const year = rawYear && /^\d{4}$/.test(rawYear) ? Number(rawYear) : null;
+    if (kind !== 'movie' && kind !== 'show') return bad(res, 'kind must be movie or show');
+    if (!title) return bad(res, 'title is required');
+    const id = await matchCredit(kind, title, year);
+    if (!id) return bad(res, `Plex has no ${kind === 'movie' ? 'film' : 'show'} called ${title}.`);
+    send(res, 200, { id });
   },
 
   'POST /api/search/untrack': async (req, res, url) => {

@@ -187,7 +187,8 @@ export function wireChips(selector, attr, getSet, onChange = () => {}) {
  * The Add to watchlist (or Watch artist, or Track) button. It posts to
  * /api/search/add, shows the server's message or the one given, then calls
  * onAdded so the list can redraw with the item marked as followed. On failure
- * the button comes back as it was.
+ * the button comes back as it was. payload can be an async function, for an
+ * item whose Plex key is only looked up when it is added.
  */
 export function addToWatchlistButton({ label, payload, onAdded, message = null }) {
   return el(
@@ -199,7 +200,8 @@ export function addToWatchlistButton({ label, payload, onAdded, message = null }
         btn.disabled = true;
         btn.textContent = 'Adding…';
         try {
-          const r = await post('/api/search/add', payload);
+          const body = typeof payload === 'function' ? await payload() : payload;
+          const r = await post('/api/search/add', body);
           banner(message ?? r.message, 'ok');
           onAdded();
           refreshState();

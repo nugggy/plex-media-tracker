@@ -26,6 +26,8 @@ const LABELS = {
   'GET /api/dash/history': 'Loading what was watched',
   'GET /api/search': 'Searching',
   'GET /api/search/details': 'Looking it up',
+  'GET /api/search/person': 'Finding their films and shows',
+  'GET /api/search/match': 'Finding it on Plex',
   'GET /api/youtube': 'Finding it on YouTube',
   'GET /api/suggestions': 'Loading suggestions',
   'GET /api/trending': 'Loading the charts',
